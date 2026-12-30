@@ -1,0 +1,108 @@
+package com.aprovaflow.user;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.aprovaflow.common.exception.BusinessRuleException;
+import java.time.Instant;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+@Tag("unit")
+class UserTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-26T18:00:00Z");
+    private static final String BCRYPT_HASH = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
+
+    @Test
+    void createLocalNormalizesFieldsAndAppliesDefaults() {
+        User user = User.createLocal("  Maria Silva  ", "  Maria.Silva@Example.COM ", BCRYPT_HASH, NOW);
+
+        assertThat(user.getId()).isNotNull();
+        assertThat(user.getName()).isEqualTo("Maria Silva");
+        assertThat(user.getEmail()).isEqualTo("maria.silva@example.com");
+        assertThat(user.getPasswordHash()).isEqualTo(BCRYPT_HASH);
+        assertThat(user.getAuthProvider()).isEqualTo(AuthProvider.LOCAL);
+        assertThat(user.getPlanType()).isEqualTo(PlanType.FREE);
+        assertThat(user.getWeeklyGoalMinutes()).isEqualTo(600);
+        assertThat(user.getCurrentStreakDays()).isZero();
+        assertThat(user.getLastStudyDate()).isNull();
+        assertThat(user.getCreatedAt()).isEqualTo(NOW);
+        assertThat(user.getUpdatedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void createGoogleAllowsNullPasswordHashAndAppliesDefaults() {
+        User user = User.createGoogle("João Souza", "JOAO@EXAMPLE.COM", NOW);
+
+        assertThat(user.getId()).isNotNull();
+        assertThat(user.getName()).isEqualTo("João Souza");
+        assertThat(user.getEmail()).isEqualTo("joao@example.com");
+        assertThat(user.getPasswordHash()).isNull();
+        assertThat(user.getAuthProvider()).isEqualTo(AuthProvider.GOOGLE);
+        assertThat(user.getPlanType()).isEqualTo(PlanType.FREE);
+        assertThat(user.getWeeklyGoalMinutes()).isEqualTo(600);
+        assertThat(user.getCurrentStreakDays()).isZero();
+        assertThat(user.getLastStudyDate()).isNull();
+        assertThat(user.getCreatedAt()).isEqualTo(NOW);
+        assertThat(user.getUpdatedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void rejectsInvalidNameEmailOrMissingLocalPasswordHash() {
+        assertThatThrownBy(() -> User.createLocal("   ", "maria@example.com", BCRYPT_HASH, NOW))
+                .isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> User.createLocal("Maria", "invalido", BCRYPT_HASH, NOW))
+                .isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> User.createLocal("Maria", "maria@example.com", "   ", NOW))
+                .isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> User.createLocal("Maria", "maria@example.com", null, NOW))
+                .isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> User.createGoogle("João", null, NOW))
+                .isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    void toStringMasksEmailAndPasswordHash() {
+        User user = User.createLocal("Maria Silva", "maria@example.com", BCRYPT_HASH, NOW);
+
+        String text = user.toString();
+
+        assertThat(text).doesNotContain("maria@example.com");
+        assertThat(text).doesNotContain(BCRYPT_HASH);
+        assertThat(text).contains(user.getId().toString());
+    }
+
+    @Test
+    void equalsAndHashCodeAreBasedOnId() {
+        User first = User.createLocal("Maria", "maria@example.com", BCRYPT_HASH, NOW);
+        User second = User.createLocal("Maria", "maria@example.com", BCRYPT_HASH, NOW);
+
+        assertThat(first).isEqualTo(first);
+        assertThat(first).isNotEqualTo(second);
+        assertThat(first.hashCode()).isEqualTo(first.getId().hashCode());
+    }
+
+    @Test
+    void updateProfileValidatesAtomicallyAndUpdatesTimestamp() {
+        User user = User.createLocal("Maria", "maria@example.com", BCRYPT_HASH, NOW);
+        Instant later = NOW.plusSeconds(3600);
+
+        user.updateProfile("  Maria Atualizada  ", 10080, later);
+        assertThat(user.getName()).isEqualTo("Maria Atualizada");
+        assertThat(user.getWeeklyGoalMinutes()).isEqualTo(10080);
+        assertThat(user.getUpdatedAt()).isEqualTo(later);
+
+        // Falha atômica: se weeklyGoalMinutes falhar, name não deve ser mutado parcialmente
+        assertThatThrownBy(() -> user.updateProfile("Nome Que Não Deve Salvar", 0, later.plusSeconds(60)))
+                .isInstanceOf(BusinessRuleException.class);
+        assertThat(user.getName()).isEqualTo("Maria Atualizada");
+        assertThat(user.getWeeklyGoalMinutes()).isEqualTo(10080);
+        assertThat(user.getUpdatedAt()).isEqualTo(later);
+
+        assertThatThrownBy(() -> user.updateProfile(null, null, later))
+                .isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> user.updateProfile("Maria", 10081, later))
+                .isInstanceOf(BusinessRuleException.class);
+    }
+}

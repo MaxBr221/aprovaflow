@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "AprovaFlow — Importador de Questões",
+  "short_name": "AprovaFlow",
+  "version": "1.0.0",
+  "description": "Lê opcionalmente o placar de questões resolvidas e acertos no Tec Concursos ou Qconcursos e envia para a tela Foco do AprovaFlow.",
+  "icons": {
+    "192": "icons/icon-192x192.png",
+    "512": "icons/icon-512x512.png"
+  },
+  "action": {
+    "default_title": "Importar placar para o AprovaFlow",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "192": "icons/icon-192x192.png"
+    }
+  },
+  "permissions": ["activeTab", "scripting", "storage", "tabs"],
+  "host_permissions": [
+    "https://www.tecconcursos.com.br/*",
+    "https://www.qconcursos.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.tecconcursos.com.br/*",
+        "https://www.qconcursos.com/*"
+      ],
+      "js": ["contentScript.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

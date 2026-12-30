@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AprovaFlow — Importador de Questões</title>
+  </head>
+  <body>
+    <main class="popup-shell">
+      <header class="popup-header">
+        <h1 class="popup-title">AprovaFlow — Importador</h1>
+        <p id="source-badge" class="source-badge" role="status">Analisando aba atual...</p>
+      </header>
+
+      <div id="popup-error" class="feedback feedback-error" role="alert" hidden></div>
+      <div id="popup-success" class="feedback feedback-success" role="status" hidden></div>
+
+      <form id="import-form" class="import-form" novalidate>
+        <div class="field">
+          <label for="source-select">Plataforma</label>
+          <select id="source-select" name="source">
+            <option value="TEC_CONCURSOS">Tec Concursos</option>
+            <option value="QCONCURSOS">Qconcursos</option>
+          </select>
+        </div>
+
+        <div class="field-grid">
+          <div class="field">
+            <label for="attempted-input">Questões resolvidas</label>
+            <input id="attempted-input" name="attempted" type="number" min="1" step="1" value="0" />
+          </div>
+
+          <div class="field">
+            <label for="correct-input">Acertos</label>
+            <input id="correct-input" name="correct" type="number" min="0" step="1" value="0" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="app-url-input">URL do AprovaFlow</label>
+          <input
+            id="app-url-input"
+            name="appBaseUrl"
+            type="url"
+            value="http://localhost:5173"
+            placeholder="http://localhost:5173"
+          />
+        </div>
+
+        <button id="submit-btn" class="submit-btn" type="submit">
+          Enviar para o AprovaFlow
+        </button>
+      </form>
+    </main>
+    <script type="module" src="/src/popup.ts"></script>
+  </body>
+</html>
