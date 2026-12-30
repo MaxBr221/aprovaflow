@@ -159,6 +159,68 @@ class ReviewIntegrationTest {
                 .andExpect(jsonPath("$.timestamp").isNotEmpty());
     }
 
+    @Test
+    void schedulesAndReschedulesManualReviewWithIsolationAndDateValidation() throws Exception {
+        Session studentA = registerAndLogin("Ana", "ana-manual@example.com", "SenhaAna!2026");
+        Session studentB = registerAndLogin("Bruno", "bruno-manual@example.com", "SenhaBruno!2026");
+
+        UUID planId = createPlan(studentA.accessToken(), "PF");
+        UUID subjectId = createSubject(studentA.accessToken(), planId, "Constitucional", "#7C3AED", 3);
+        UUID topicId = createTopic(studentA.accessToken(), subjectId, "Direitos Fundamentais", null);
+
+        LocalDate todayUtc = LocalDate.now(ZoneOffset.UTC);
+
+        mockMvc.perform(post("/api/v1/reviews")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "topicId": "%s",
+                                  "nextReviewDate": "%s",
+                                  "status": "CRITICAL"
+                                }
+                                """.formatted(topicId, todayUtc)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.topicId").value(topicId.toString()))
+                .andExpect(jsonPath("$.status").value("CRITICAL"))
+                .andExpect(jsonPath("$.nextReviewDate").value(todayUtc.toString()));
+
+        mockMvc.perform(get("/api/v1/reviews")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.counts.critical").value(1))
+                .andExpect(jsonPath("$.counts.dueToday").value(1))
+                .andExpect(jsonPath("$.grouped.CRITICAL[0].topicName").value("Direitos Fundamentais"));
+
+        // Data no passado -> 422
+        mockMvc.perform(post("/api/v1/reviews")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "topicId": "%s",
+                                  "nextReviewDate": "%s",
+                                  "status": "ATTENTION"
+                                }
+                                """.formatted(topicId, todayUtc.minusDays(1))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+        // Tópico de outro estudante -> 404 anti-enumeração
+        mockMvc.perform(post("/api/v1/reviews")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentB.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "topicId": "%s",
+                                  "nextReviewDate": "%s",
+                                  "status": "ATTENTION"
+                                }
+                                """.formatted(topicId, todayUtc)))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
     private void recordSession(
             String accessToken, UUID topicId, int attempted, int correct, Instant finishedAt)
             throws Exception {

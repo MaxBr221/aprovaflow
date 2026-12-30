@@ -832,6 +832,8 @@ describe("Tela Foco / Cronômetro (SES-04)", () => {
       topicId: "top-2",
       durationSeconds: 1020,
     });
-    expect(document.title).toBe("AprovaFlow");
+    await waitFor(() => {
+      expect(document.title).toBe("AprovaFlow");
+    });
   }, 15000);
 });

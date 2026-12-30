@@ -132,6 +132,7 @@ export interface HoursEvolutionCardProps {
   activePeriodsCount: number;
   xAxisInterval: number;
   granularityControls: ReactNode;
+  styleControls: ReactNode;
 }
 
 export function HoursEvolutionCard({
@@ -146,6 +147,7 @@ export function HoursEvolutionCard({
   activePeriodsCount,
   xAxisInterval,
   granularityControls,
+  styleControls,
 }: HoursEvolutionCardProps) {
   const isComposed = chartStyle === "composed";
   const resolvedAriaLabel = isComposed
@@ -167,8 +169,9 @@ export function HoursEvolutionCard({
           <p className="text-xs text-muted-foreground">{chartSubtitle}</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {granularityControls}
+          {styleControls}
           <BarChart3 className="size-5 text-muted-foreground" aria-hidden="true" />
         </div>
       </div>

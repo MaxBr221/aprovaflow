@@ -254,57 +254,29 @@ export function AnalyticsPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtro de período">
-            {RANGE_OPTIONS.map((option) => {
-              const active = range === option.value;
-              const allowed = allowedRanges.has(option.value);
-              return (
-                <Button
-                  key={option.value}
-                  type="button"
-                  size="sm"
-                  variant={active ? "default" : "outline"}
-                  aria-pressed={active}
-                  disabled={!allowed}
-                  onClick={() => setRange(option.value)}
-                >
-                  <span>{option.label}</span>
-                  {option.proOnly && !allowed && (
-                    <span className="rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-800">
-                      Pro
-                    </span>
-                  )}
-                </Button>
-              );
-            })}
-          </div>
-
-          <div
-            role="group"
-            aria-label="Estilo do gráfico"
-            className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5"
-          >
-            {CHART_STYLE_OPTIONS.map((option) => {
-              const selected = chartStyle === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => handleSelectChartStyle(option.value)}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                    selected
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtro de período">
+          {RANGE_OPTIONS.map((option) => {
+            const active = range === option.value;
+            const allowed = allowedRanges.has(option.value);
+            return (
+              <Button
+                key={option.value}
+                type="button"
+                size="sm"
+                variant={active ? "default" : "outline"}
+                aria-pressed={active}
+                disabled={!allowed}
+                onClick={() => setRange(option.value)}
+              >
+                <span>{option.label}</span>
+                {option.proOnly && !allowed && (
+                  <span className="rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-800">
+                    Pro
+                  </span>
+                )}
+              </Button>
+            );
+          })}
         </div>
       </div>
 
@@ -428,6 +400,33 @@ export function AnalyticsPage() {
                           )}
                         >
                           {option.buttonLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                }
+                styleControls={
+                  <div
+                    role="group"
+                    aria-label="Estilo do gráfico"
+                    className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5"
+                  >
+                    {CHART_STYLE_OPTIONS.map((option) => {
+                      const selected = chartStyle === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => handleSelectChartStyle(option.value)}
+                          className={cn(
+                            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                            selected
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {option.label}
                         </button>
                       );
                     })}

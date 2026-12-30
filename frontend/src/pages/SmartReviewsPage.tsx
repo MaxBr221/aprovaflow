@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
-import { CalendarClock, ExternalLink, Play, RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { CalendarClock, CheckCircle2, ExternalLink, Play, Plus, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { PageLoadingSkeleton } from "@/components/ui/PageLoadingSkeleton";
 import { extractApiErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { isSafeExternalUrl } from "@/plans/types";
-import { listReviews } from "@/study/reviewsApi";
+import { listStudyPlans, listSubjects, listTopics } from "@/plans/studyPlansApi";
+import { isSafeExternalUrl, type StudyPlan, type Subject, type Topic } from "@/plans/types";
+import { listReviews, scheduleManualReview } from "@/study/reviewsApi";
 import type { ReviewItem, ReviewStatus, ReviewsResponse } from "@/study/types";
 
 const SEMAPHORE_TABS: ReadonlyArray<{
@@ -64,6 +65,22 @@ export function SmartReviewsPage() {
   const [data, setData] = useState<ReviewsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const userPickedTabRef = useRef(false);
+
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [plans, setPlans] = useState<StudyPlan[]>([]);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [selectedPlanId, setSelectedPlanId] = useState("");
+  const [selectedSubjectId, setSelectedSubjectId] = useState("");
+  const [selectedTopicId, setSelectedTopicId] = useState("");
+  const [manualStatus, setManualStatus] = useState<ReviewStatus>("ATTENTION");
+  const [manualDate, setManualDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -75,6 +92,14 @@ export function SmartReviewsPage() {
         const response = await listReviews({ dueToday: dueTodayOnly }, controller.signal);
         if (!controller.signal.aborted) {
           setData(response);
+          if (!userPickedTabRef.current) {
+            const firstNonEmpty = SEMAPHORE_TABS.find(
+              (tab) => response.counts[tab.countKey] > 0,
+            );
+            if (firstNonEmpty && response.counts.critical === 0) {
+              setActiveStatus(firstNonEmpty.status);
+            }
+          }
         }
       } catch (err) {
         if (!controller.signal.aborted) {
@@ -91,7 +116,129 @@ export function SmartReviewsPage() {
 
     void load();
     return () => controller.abort();
-  }, [dueTodayOnly]);
+  }, [dueTodayOnly, reloadNonce]);
+
+  async function openScheduleForm() {
+    setScheduleOpen(true);
+    setScheduleError(null);
+    setSuccessMessage(null);
+
+    if (plans.length > 0) {
+      return;
+    }
+
+    try {
+      setLoadingCatalog(true);
+      const loadedPlans = await listStudyPlans();
+      setPlans(loadedPlans);
+      if (loadedPlans.length === 0) {
+        setSubjects([]);
+        setTopics([]);
+        setSelectedPlanId("");
+        setSelectedSubjectId("");
+        setSelectedTopicId("");
+        return;
+      }
+
+      const defaultPlan = [...loadedPlans].sort((a, b) => Number(b.active) - Number(a.active))[0];
+      setSelectedPlanId(defaultPlan.id);
+
+      const loadedSubjects = await listSubjects(defaultPlan.id);
+      setSubjects(loadedSubjects);
+      const firstSubject = loadedSubjects[0];
+      if (!firstSubject) {
+        setSelectedSubjectId("");
+        setTopics([]);
+        setSelectedTopicId("");
+        return;
+      }
+
+      setSelectedSubjectId(firstSubject.id);
+      const loadedTopics = await listTopics(firstSubject.id);
+      setTopics(loadedTopics);
+      setSelectedTopicId(loadedTopics[0]?.id ?? "");
+    } catch (err) {
+      setScheduleError(
+        extractApiErrorMessage(err, "Não foi possível carregar seus editais e tópicos."),
+      );
+    } finally {
+      setLoadingCatalog(false);
+    }
+  }
+
+  async function handlePlanChange(planId: string) {
+    setSelectedPlanId(planId);
+    setSelectedSubjectId("");
+    setSelectedTopicId("");
+    setSubjects([]);
+    setTopics([]);
+    if (!planId) {
+      return;
+    }
+    try {
+      const loadedSubjects = await listSubjects(planId);
+      setSubjects(loadedSubjects);
+      const firstSubject = loadedSubjects[0];
+      if (!firstSubject) {
+        return;
+      }
+      setSelectedSubjectId(firstSubject.id);
+      const loadedTopics = await listTopics(firstSubject.id);
+      setTopics(loadedTopics);
+      setSelectedTopicId(loadedTopics[0]?.id ?? "");
+    } catch (err) {
+      setScheduleError(extractApiErrorMessage(err, "Não foi possível carregar matérias."));
+    }
+  }
+
+  async function handleSubjectChange(subjectId: string) {
+    setSelectedSubjectId(subjectId);
+    setSelectedTopicId("");
+    setTopics([]);
+    if (!subjectId) {
+      return;
+    }
+    try {
+      const loadedTopics = await listTopics(subjectId);
+      setTopics(loadedTopics);
+      setSelectedTopicId(loadedTopics[0]?.id ?? "");
+    } catch (err) {
+      setScheduleError(extractApiErrorMessage(err, "Não foi possível carregar tópicos."));
+    }
+  }
+
+  async function handleSubmitManualReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedTopicId) {
+      setScheduleError("Selecione um tópico para agendar a revisão.");
+      return;
+    }
+    if (!manualDate) {
+      setScheduleError("Informe a data da revisão.");
+      return;
+    }
+
+    setScheduleError(null);
+    setSavingSchedule(true);
+    try {
+      const saved = await scheduleManualReview({
+        topicId: selectedTopicId,
+        nextReviewDate: manualDate,
+        status: manualStatus,
+      });
+      userPickedTabRef.current = true;
+      setActiveStatus(saved.status);
+      setScheduleOpen(false);
+      setSuccessMessage("Revisão agendada com sucesso!");
+      setReloadNonce((prev) => prev + 1);
+    } catch (err) {
+      setScheduleError(
+        extractApiErrorMessage(err, "Não foi possível agendar a revisão manual."),
+      );
+    } finally {
+      setSavingSchedule(false);
+    }
+  }
 
   const activeTabConfig =
     SEMAPHORE_TABS.find((tab) => tab.status === activeStatus) ?? SEMAPHORE_TABS[0];
@@ -110,16 +257,180 @@ export function SmartReviewsPage() {
           </p>
         </div>
 
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium">
-          <input
-            type="checkbox"
-            checked={dueTodayOnly}
-            onChange={(e) => setDueTodayOnly(e.target.checked)}
-            className="size-4 rounded border-input accent-primary"
-          />
-          Somente para hoje / vencidas
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={dueTodayOnly}
+              onChange={(e) => setDueTodayOnly(e.target.checked)}
+              className="size-4 rounded border-input accent-primary"
+            />
+            Somente para hoje / vencidas
+          </label>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void openScheduleForm()}
+          >
+            <Plus className="size-4" aria-hidden="true" />
+            Agendar revisão
+          </Button>
+        </div>
       </div>
+
+      {successMessage && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-800"
+        >
+          <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+          <span>{successMessage}</span>
+        </div>
+      )}
+
+      {scheduleOpen && (
+        <form
+          aria-label="Agendar revisão manual"
+          onSubmit={(e) => void handleSubmitManualReview(e)}
+          className="space-y-4 rounded-xl border border-border bg-muted/20 p-5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold">Agendar revisão manual</h2>
+              <p className="text-xs text-muted-foreground">
+                Escolha o tópico, a prioridade no semáforo e a data desejada sem precisar iniciar o cronômetro.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setScheduleOpen(false)}
+            >
+              Cancelar
+            </Button>
+          </div>
+
+          {scheduleError && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            >
+              {scheduleError}
+            </div>
+          )}
+
+          {loadingCatalog ? (
+            <p className="text-sm text-muted-foreground">Carregando seus editais e tópicos...</p>
+          ) : plans.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Cadastre primeiro um edital e tópicos em{" "}
+              <Link to="/editais" className="font-medium text-primary underline">
+                Meus Editais
+              </Link>
+              .
+            </p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="space-y-1">
+                <label htmlFor="manual-review-plan" className="block text-xs font-medium">
+                  Edital
+                </label>
+                <select
+                  id="manual-review-plan"
+                  value={selectedPlanId}
+                  onChange={(e) => void handlePlanChange(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                >
+                  {plans.map((plan) => (
+                    <option key={plan.id} value={plan.id}>
+                      {plan.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="manual-review-subject" className="block text-xs font-medium">
+                  Matéria
+                </label>
+                <select
+                  id="manual-review-subject"
+                  value={selectedSubjectId}
+                  onChange={(e) => void handleSubjectChange(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                >
+                  {subjects.map((subject) => (
+                    <option key={subject.id} value={subject.id}>
+                      {subject.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="manual-review-topic" className="block text-xs font-medium">
+                  Tópico
+                </label>
+                <select
+                  id="manual-review-topic"
+                  value={selectedTopicId}
+                  onChange={(e) => setSelectedTopicId(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                >
+                  {topics.length === 0 ? (
+                    <option value="">Sem tópicos</option>
+                  ) : (
+                    topics.map((topic) => (
+                      <option key={topic.id} value={topic.id}>
+                        {topic.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="manual-review-status" className="block text-xs font-medium">
+                  Prioridade
+                </label>
+                <select
+                  id="manual-review-status"
+                  value={manualStatus}
+                  onChange={(e) => setManualStatus(e.target.value as ReviewStatus)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                >
+                  <option value="CRITICAL">Crítico</option>
+                  <option value="ATTENTION">Atenção</option>
+                  <option value="MASTERED">Dominado</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="manual-review-date" className="block text-xs font-medium">
+                  Data da revisão
+                </label>
+                <input
+                  id="manual-review-date"
+                  type="date"
+                  min={new Date().toISOString().slice(0, 10)}
+                  value={manualDate}
+                  onChange={(e) => setManualDate(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                />
+              </div>
+            </div>
+          )}
+
+          {plans.length > 0 && !loadingCatalog && (
+            <div className="flex justify-end">
+              <Button type="submit" size="sm" disabled={savingSchedule || !selectedTopicId}>
+                {savingSchedule ? "Salvando..." : "Salvar agendamento"}
+              </Button>
+            </div>
+          )}
+        </form>
+      )}
 
       {errorMessage && (
         <div
@@ -163,7 +474,10 @@ export function SmartReviewsPage() {
                   role="tab"
                   aria-selected={isSelected}
                   aria-controls={`review-panel-${tab.status}`}
-                  onClick={() => setActiveStatus(tab.status)}
+                  onClick={() => {
+                    userPickedTabRef.current = true;
+                    setActiveStatus(tab.status);
+                  }}
                   className={cn(
                     "flex items-center justify-between rounded-xl border px-4 py-3 text-left text-sm font-semibold transition-colors",
                     isSelected

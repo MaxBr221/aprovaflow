@@ -101,6 +101,8 @@ const SAMPLE_ITEMS: MockReviewItem[] = [
 
 function createReviewsBackendMock(items: MockReviewItem[]) {
   const reviewRequests: Array<{ url: string; params: unknown }> = [];
+  const manualReviewPosts: Array<Record<string, unknown>> = [];
+  const liveItems = [...items];
 
   const adapter: AxiosAdapter = async (config: InternalAxiosRequestConfig) => {
     const method = (config.method ?? "get").toUpperCase();
@@ -136,7 +138,7 @@ function createReviewsBackendMock(items: MockReviewItem[]) {
           ? Boolean((config.params as { dueToday?: unknown }).dueToday)
           : url.includes("dueToday=true");
 
-      const scoped = dueTodayParam ? items.filter((item) => item.dueToday) : items;
+      const scoped = dueTodayParam ? liveItems.filter((item) => item.dueToday) : liveItems;
       return reply(200, {
         counts: {
           critical: scoped.filter((i) => i.status === "CRITICAL").length,
@@ -150,6 +152,50 @@ function createReviewsBackendMock(items: MockReviewItem[]) {
           MASTERED: scoped.filter((i) => i.status === "MASTERED"),
         },
         items: scoped,
+      });
+    }
+
+    if (method === "POST" && url === "/api/v1/reviews") {
+      const payload = (typeof config.data === "string" ? JSON.parse(config.data) : config.data) as {
+        topicId: string;
+        nextReviewDate: string;
+        status?: "CRITICAL" | "ATTENTION" | "MASTERED";
+      };
+      manualReviewPosts.push(payload);
+      const nextStatus = payload.status ?? "ATTENTION";
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const existingIndex = liveItems.findIndex((item) => item.topicId === payload.topicId);
+      const nextItem: MockReviewItem = {
+        id: existingIndex >= 0 ? liveItems[existingIndex].id : "rev-manual-1",
+        topicId: payload.topicId,
+        topicName: payload.topicId === "top-crit" ? "Teoria do Crime" : "Inquérito Policial",
+        externalQuestionsUrl: null,
+        subjectId: "sub-penal",
+        subjectName: "Direito Penal",
+        subjectColorHex: "#DC2626",
+        planId: "plan-pf",
+        planName: "Polícia Federal",
+        accuracyRate: existingIndex >= 0 ? liveItems[existingIndex].accuracyRate : null,
+        status: nextStatus,
+        lastStudiedAt: "2026-12-29T18:00:00Z",
+        nextReviewDate: payload.nextReviewDate,
+        totalQuestionsAttempted: existingIndex >= 0 ? liveItems[existingIndex].totalQuestionsAttempted : 0,
+        totalQuestionsCorrect: existingIndex >= 0 ? liveItems[existingIndex].totalQuestionsCorrect : 0,
+        dueToday: payload.nextReviewDate <= todayIso,
+        overdue: false,
+      };
+      if (existingIndex >= 0) {
+        liveItems[existingIndex] = nextItem;
+      } else {
+        liveItems.push(nextItem);
+      }
+      return reply(200, {
+        id: nextItem.id,
+        topicId: nextItem.topicId,
+        accuracyRate: nextItem.accuracyRate,
+        status: nextItem.status,
+        lastStudiedAt: nextItem.lastStudiedAt,
+        nextReviewDate: nextItem.nextReviewDate,
       });
     }
 
@@ -193,6 +239,16 @@ function createReviewsBackendMock(items: MockReviewItem[]) {
           createdAt: "2026-12-26T12:00:00Z",
           updatedAt: "2026-12-26T12:00:00Z",
         },
+        {
+          id: "top-inq",
+          subjectId: "sub-penal",
+          name: "Inquérito Policial",
+          externalQuestionsUrl: null,
+          completed: false,
+          sortOrder: 1,
+          createdAt: "2026-12-26T12:00:00Z",
+          updatedAt: "2026-12-26T12:00:00Z",
+        },
       ]);
     }
 
@@ -200,7 +256,7 @@ function createReviewsBackendMock(items: MockReviewItem[]) {
   };
 
   apiClient.defaults.adapter = adapter;
-  return { reviewRequests };
+  return { reviewRequests, manualReviewPosts };
 }
 
 function renderReviewsRoute() {
@@ -303,4 +359,43 @@ describe("Tela Revisões Inteligentes (SES-06)", () => {
       "/foco",
     );
   });
+
+  it("permite agendar revisão manualmente direto na tela /revisoes sem precisar ir para /foco", async () => {
+    const backend = createReviewsBackendMock([]);
+    renderReviewsRoute();
+
+    expect(
+      await screen.findByText(/nenhuma revisão inteligente agendada ainda/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /\+?\s*agendar revisão/i }));
+
+    const form = await screen.findByRole("form", { name: /agendar revisão manual/i });
+    const topicSelect = (await within(form).findByLabelText(/tópico/i)) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(topicSelect.options.length).toBeGreaterThanOrEqual(2);
+    });
+    fireEvent.change(topicSelect, { target: { value: "top-inq" } });
+
+    const statusSelect = within(form).getByLabelText(/prioridade|status/i) as HTMLSelectElement;
+    fireEvent.change(statusSelect, { target: { value: "CRITICAL" } });
+
+    const dateInput = within(form).getByLabelText(/data da revisão/i) as HTMLInputElement;
+    const targetDate = "2099-01-15";
+    fireEvent.change(dateInput, { target: { value: targetDate } });
+
+    fireEvent.click(within(form).getByRole("button", { name: /salvar agendamento/i }));
+
+    await waitFor(() => {
+      expect(backend.manualReviewPosts).toHaveLength(1);
+    });
+    expect(backend.manualReviewPosts[0]).toEqual({
+      topicId: "top-inq",
+      nextReviewDate: targetDate,
+      status: "CRITICAL",
+    });
+
+    expect(await screen.findByText(/revisão agendada com sucesso/i)).toBeInTheDocument();
+    expect(await screen.findByText("Inquérito Policial")).toBeInTheDocument();
+  }, 15000);
 });
