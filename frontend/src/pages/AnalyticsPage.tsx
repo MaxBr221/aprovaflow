@@ -1,22 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import { BarChart3, CheckCircle2, Clock, Gauge, Play, Thermometer, TrendingUp } from "lucide-react";
+import { CheckCircle2, Clock, Gauge, Thermometer } from "lucide-react";
 import { Link } from "react-router-dom";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { getMyEntitlements } from "@/auth/entitlementsApi";
 import { useAuth } from "@/auth/AuthContext";
 import { useProCheckout } from "@/auth/useProCheckout";
 import type { PlanEntitlements } from "@/auth/types";
+import {
+  CHART_STYLE_OPTIONS,
+  loadSavedChartStyle,
+  saveChartStyle,
+  type ChartStyleOption,
+} from "@/dashboard/analyticsChartStyle";
 import { getAnalytics } from "@/dashboard/analyticsApi";
+import {
+  AccuracyEvolutionCard,
+  HoursEvolutionCard,
+  type EvolutionRow,
+} from "@/dashboard/EvolutionCharts";
 import type { AnalyticsRangeQuery, AnalyticsResponse } from "@/dashboard/types";
 import { Button } from "@/components/ui/button";
 import { PageLoadingSkeleton } from "@/components/ui/PageLoadingSkeleton";
@@ -78,14 +78,6 @@ const GRANULARITY_OPTIONS: ReadonlyArray<{
   },
 ];
 
-interface NormalizedEvolutionRow {
-  label: string;
-  tooltipLabel: string;
-  totalMinutes: number;
-  hours: number;
-  accuracyRate: number | null;
-}
-
 function formatShortDate(isoDate: string): string {
   const parts = isoDate.split("-");
   if (parts.length !== 3) {
@@ -118,6 +110,7 @@ export function AnalyticsPage() {
   const { user } = useAuth();
   const [range, setRange] = useState<AnalyticsRangeQuery>("week");
   const [granularity, setGranularity] = useState<EvolutionGranularity>("daily");
+  const [chartStyle, setChartStyle] = useState<ChartStyleOption>(() => loadSavedChartStyle());
   const [entitlements, setEntitlements] = useState<PlanEntitlements | null>(null);
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -179,7 +172,7 @@ export function AnalyticsPage() {
     [granularity],
   );
 
-  const seriesData = useMemo<NormalizedEvolutionRow[]>(() => {
+  const seriesData = useMemo<EvolutionRow[]>(() => {
     if (!data) {
       return [];
     }
@@ -228,39 +221,90 @@ export function AnalyticsPage() {
   );
   const latestAccuracyPoint = accuracyPoints.at(-1) ?? null;
 
+  function handleSelectChartStyle(nextStyle: ChartStyleOption) {
+    setChartStyle(nextStyle);
+    saveChartStyle(nextStyle);
+  }
+
+  const xAxisInterval =
+    granularity === "daily"
+      ? range === "week"
+        ? 0
+        : range === "month"
+          ? 4
+          : range === "quarter"
+            ? 14
+            : 45
+      : 0;
+
+  const hoursChartSubtitle =
+    granularity === "daily"
+      ? `Distribuição diária no período selecionado (${RANGE_OPTIONS.find((item) => item.value === range)?.daysLabel ?? "últimos 7 dias"}).`
+      : granularity === "weekly"
+        ? "Evolução agregada das últimas 12 semanas (liberada em todos os planos)."
+        : "Evolução agregada dos últimos 12 meses (liberada em todos os planos).";
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <h1 className="text-2xl font-bold tracking-tight">Desempenho</h1>
           <p className="text-sm text-muted-foreground">
-            Horas líquidas por dia, ranking de acerto por matéria e ritmo médio em questões por hora.
+            Horas líquidas, ranking de acerto por matéria e evolução no ritmo de estudos.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtro de período">
-          {RANGE_OPTIONS.map((option) => {
-            const active = range === option.value;
-            const allowed = allowedRanges.has(option.value);
-            return (
-              <Button
-                key={option.value}
-                type="button"
-                size="sm"
-                variant={active ? "default" : "outline"}
-                aria-pressed={active}
-                disabled={!allowed}
-                onClick={() => setRange(option.value)}
-              >
-                <span>{option.label}</span>
-                {option.proOnly && !allowed && (
-                  <span className="rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-800">
-                    Pro
-                  </span>
-                )}
-              </Button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtro de período">
+            {RANGE_OPTIONS.map((option) => {
+              const active = range === option.value;
+              const allowed = allowedRanges.has(option.value);
+              return (
+                <Button
+                  key={option.value}
+                  type="button"
+                  size="sm"
+                  variant={active ? "default" : "outline"}
+                  aria-pressed={active}
+                  disabled={!allowed}
+                  onClick={() => setRange(option.value)}
+                >
+                  <span>{option.label}</span>
+                  {option.proOnly && !allowed && (
+                    <span className="rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-800">
+                      Pro
+                    </span>
+                  )}
+                </Button>
+              );
+            })}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Estilo do gráfico"
+            className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5"
+          >
+            {CHART_STYLE_OPTIONS.map((option) => {
+              const selected = chartStyle === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => handleSelectChartStyle(option.value)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                    selected
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -351,140 +395,45 @@ export function AnalyticsPage() {
             </div>
 
             <div className="grid gap-6 lg:grid-cols-12">
-              <section
-                aria-label={granularityMeta.chartAriaLabel}
-                className="space-y-4 rounded-xl border border-border p-6 lg:col-span-7"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <h2 className="text-lg font-semibold tracking-tight">
-                      {granularityMeta.chartTitle}
-                    </h2>
-                    <p className="text-xs text-muted-foreground">
-                      {granularity === "daily" ? (
-                        <>
-                          Distribuição diária no período selecionado (
-                          {RANGE_OPTIONS.find((item) => item.value === range)?.daysLabel ?? "últimos 7 dias"}
-                          ).
-                        </>
-                      ) : granularity === "weekly" ? (
-                        "Evolução agregada das últimas 12 semanas (liberada em todos os planos)."
-                      ) : (
-                        "Evolução agregada dos últimos 12 meses (liberada em todos os planos)."
-                      )}
-                    </p>
+              <HoursEvolutionCard
+                chartStyle={chartStyle}
+                granularity={granularity}
+                chartAriaLabel={granularityMeta.chartAriaLabel}
+                chartTitle={granularityMeta.chartTitle}
+                chartSubtitle={hoursChartSubtitle}
+                summaryNoun={granularityMeta.summaryNoun}
+                seriesData={seriesData}
+                seriesTotalHours={seriesTotalHours}
+                activePeriodsCount={activePeriodsCount}
+                xAxisInterval={xAxisInterval}
+                granularityControls={
+                  <div
+                    role="group"
+                    aria-label="Agrupamento da evolução"
+                    className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5"
+                  >
+                    {GRANULARITY_OPTIONS.map((option) => {
+                      const selected = granularity === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setGranularity(option.value)}
+                          className={cn(
+                            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                            selected
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {option.buttonLabel}
+                        </button>
+                      );
+                    })}
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    <div
-                      role="group"
-                      aria-label="Agrupamento da evolução"
-                      className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5"
-                    >
-                      {GRANULARITY_OPTIONS.map((option) => {
-                        const selected = granularity === option.value;
-                        return (
-                          <button
-                            key={option.value}
-                            type="button"
-                            aria-pressed={selected}
-                            onClick={() => setGranularity(option.value)}
-                            className={cn(
-                              "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                              selected
-                                ? "bg-background text-foreground shadow-xs"
-                                : "text-muted-foreground hover:text-foreground",
-                            )}
-                          >
-                            {option.buttonLabel}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <BarChart3 className="size-5 text-muted-foreground" aria-hidden="true" />
-                  </div>
-                </div>
-
-                {granularity !== "daily" && activePeriodsCount > 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    Total no agrupamento:{" "}
-                    <strong className="text-foreground">
-                      {formatOneDecimal(seriesTotalHours)} h
-                    </strong>{" "}
-                    · {activePeriodsCount} {granularityMeta.summaryNoun}
-                  </p>
-                )}
-
-                {activePeriodsCount === 0 ? (
-                  <div className="flex flex-col items-center justify-center space-y-3 rounded-lg border border-dashed border-border p-8 text-center">
-                    <p className="text-sm font-medium text-foreground">
-                      {granularity === "daily"
-                        ? "Nenhuma sessão de estudo registrada neste período."
-                        : "Nenhuma sessão de estudo registrada neste agrupamento."}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Conclua uma sessão no cronômetro para acompanhar sua evolução aqui.
-                    </p>
-                    <Button asChild size="sm">
-                      <Link to="/foco">
-                        <Play className="size-4" aria-hidden="true" />
-                        Iniciar sessão de estudo
-                      </Link>
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="h-72 w-full">
-                    <ResponsiveContainer
-                      width="100%"
-                      height={280}
-                      initialDimension={{ width: 640, height: 280 }}
-                    >
-                      <BarChart
-                        data={seriesData}
-                        margin={{ top: 8, right: 12, left: 0, bottom: 4 }}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                        <XAxis
-                          dataKey="label"
-                          tick={{ fontSize: 12 }}
-                          interval={
-                            granularity === "daily"
-                              ? range === "week"
-                                ? 0
-                                : range === "month"
-                                  ? 4
-                                  : range === "quarter"
-                                    ? 14
-                                    : 45
-                              : 0
-                          }
-                        />
-                        <YAxis
-                          tick={{ fontSize: 12 }}
-                          width={42}
-                          tickFormatter={(value: number) => `${value}h`}
-                        />
-                        <Tooltip
-                          formatter={(value) => [
-                            `${formatOneDecimal(Number(value ?? 0))} h`,
-                            "Horas líquidas",
-                          ]}
-                          labelFormatter={(_label, payload) => {
-                            const row = payload?.[0]?.payload as NormalizedEvolutionRow | undefined;
-                            return row?.tooltipLabel ?? String(_label);
-                          }}
-                        />
-                        <Bar
-                          dataKey="hours"
-                          name="Horas líquidas"
-                          fill="#2563EB"
-                          radius={[4, 4, 0, 0]}
-                        />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                )}
-              </section>
+                }
+              />
 
               <section
                 aria-label="Ranking de acerto por matéria"
@@ -557,97 +506,16 @@ export function AnalyticsPage() {
               </section>
             </div>
 
-            <section
-              aria-label="Evolução da taxa de acerto"
-              className="space-y-4 rounded-xl border border-border p-6"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <TrendingUp className="size-5 text-emerald-600" aria-hidden="true" />
-                    <h2 className="text-lg font-semibold tracking-tight">
-                      {granularityMeta.accuracyTitle}
-                    </h2>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Acompanhe a progressão dos seus acertos ao longo do tempo no agrupamento selecionado.
-                  </p>
-                </div>
-
-                {latestAccuracyPoint && latestAccuracyPoint.accuracyRate !== null && (
-                  <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
-                    Último registro: {latestAccuracyPoint.label} —{" "}
-                    {formatOneDecimal(latestAccuracyPoint.accuracyRate)}%
-                  </span>
-                )}
-              </div>
-
-              {accuracyPoints.length === 0 ? (
-                <div className="flex flex-col items-center justify-center space-y-2 rounded-lg border border-dashed border-border p-6 text-center">
-                  <p className="text-sm font-medium text-foreground">
-                    Nenhuma questão registrada neste agrupamento.
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Ao finalizar sessões com questões, a curva de evolução do acerto aparece aqui.
-                  </p>
-                </div>
-              ) : (
-                <div className="h-64 w-full">
-                  <ResponsiveContainer
-                    width="100%"
-                    height={240}
-                    initialDimension={{ width: 640, height: 240 }}
-                  >
-                    <LineChart
-                      data={seriesData}
-                      margin={{ top: 8, right: 12, left: 0, bottom: 4 }}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis
-                        dataKey="label"
-                        tick={{ fontSize: 12 }}
-                        interval={
-                          granularity === "daily"
-                            ? range === "week"
-                              ? 0
-                              : range === "month"
-                                ? 4
-                                : range === "quarter"
-                                  ? 14
-                                  : 45
-                            : 0
-                        }
-                      />
-                      <YAxis
-                        domain={[0, 100]}
-                        tick={{ fontSize: 12 }}
-                        width={42}
-                        tickFormatter={(value: number) => `${value}%`}
-                      />
-                      <Tooltip
-                        formatter={(value) => [
-                          `${formatOneDecimal(Number(value ?? 0))}%`,
-                          "Taxa de acerto",
-                        ]}
-                        labelFormatter={(_label, payload) => {
-                          const row = payload?.[0]?.payload as NormalizedEvolutionRow | undefined;
-                          return row?.tooltipLabel ?? String(_label);
-                        }}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="accuracyRate"
-                        name="Taxa de acerto"
-                        stroke="#10B981"
-                        strokeWidth={2.5}
-                        dot={{ r: 3 }}
-                        connectNulls
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </section>
+            {chartStyle !== "composed" && (
+              <AccuracyEvolutionCard
+                chartStyle={chartStyle}
+                accuracyTitle={granularityMeta.accuracyTitle}
+                seriesData={seriesData}
+                accuracyPointsCount={accuracyPoints.length}
+                latestAccuracyPoint={latestAccuracyPoint}
+                xAxisInterval={xAxisInterval}
+              />
+            )}
 
             {(() => {
               const thermometer = data.fatigueThermometer ?? EMPTY_FATIGUE_THERMOMETER;

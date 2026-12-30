@@ -472,7 +472,7 @@ describe("Tela Desempenho (DAS-04)", () => {
 
     expect(barBtn).toHaveAttribute("aria-pressed", "true");
     expect(
-      screen.getByRole("region", { name: /horas líquidas por dia/i }),
+      await screen.findByRole("region", { name: /horas líquidas por dia/i }),
     ).toHaveAttribute("data-chart-style", "bar");
 
     // Alterna para Linha -> atualiza gráfico de horas e gráfico de acerto
