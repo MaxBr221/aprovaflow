@@ -1,10 +1,25 @@
 import "./popup.css";
-import { sendScoreboardToAprovaFlow } from "./bridge";
-import { EXTRACT_SCOREBOARD_MESSAGE } from "./contentScript";
+import { sendFlashcardToAprovaFlow, sendScoreboardToAprovaFlow } from "./bridge";
+import {
+  EXTRACT_QUESTION_MESSAGE,
+  EXTRACT_SCOREBOARD_MESSAGE,
+} from "./contentScript";
 import { initializePopup, type PopupRuntimeDeps } from "./popupController";
-import type { ExtractedScoreboard } from "./types";
+import type { ExtractedQuestionDraft, ExtractedScoreboard } from "./types";
 
 const STORAGE_KEY_APP_URL = "aprovaflowAppBaseUrl";
+
+async function queryContentScript<T>(tabId: number, messageType: string): Promise<T> {
+  try {
+    return await chrome.tabs.sendMessage<T>(tabId, { type: messageType });
+  } catch {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ["contentScript.js"],
+    });
+    return await chrome.tabs.sendMessage<T>(tabId, { type: messageType });
+  }
+}
 
 const chromeDeps: PopupRuntimeDeps = {
   async getStoredAppBaseUrl() {
@@ -20,24 +35,27 @@ const chromeDeps: PopupRuntimeDeps = {
     return tabs[0] ?? null;
   },
   async extractFromTab(tabId: number) {
-    try {
-      const response = await chrome.tabs.sendMessage<{
-        scoreboard?: ExtractedScoreboard | null;
-      }>(tabId, { type: EXTRACT_SCOREBOARD_MESSAGE });
-      return response?.scoreboard ?? null;
-    } catch {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ["contentScript.js"],
-      });
-      const retry = await chrome.tabs.sendMessage<{
-        scoreboard?: ExtractedScoreboard | null;
-      }>(tabId, { type: EXTRACT_SCOREBOARD_MESSAGE });
-      return retry?.scoreboard ?? null;
-    }
+    const response = await queryContentScript<{ scoreboard?: ExtractedScoreboard | null }>(
+      tabId,
+      EXTRACT_SCOREBOARD_MESSAGE,
+    );
+    return response?.scoreboard ?? null;
+  },
+  async extractQuestionFromTab(tabId: number) {
+    const response = await queryContentScript<{ question?: ExtractedQuestionDraft | null }>(
+      tabId,
+      EXTRACT_QUESTION_MESSAGE,
+    );
+    return response?.question ?? null;
   },
   async dispatchToAprovaFlow(payload, appBaseUrl) {
     return sendScoreboardToAprovaFlow(payload, {
+      appBaseUrl,
+      chromeApi: chrome,
+    });
+  },
+  async dispatchFlashcardToAprovaFlow(payload, appBaseUrl) {
+    return sendFlashcardToAprovaFlow(payload, {
       appBaseUrl,
       chromeApi: chrome,
     });

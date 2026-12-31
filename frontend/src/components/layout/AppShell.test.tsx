@@ -1,6 +1,9 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as dashboardApi from "@/dashboard/dashboardApi";
+import { FocusTimerProvider } from "@/study/FocusTimerContext";
+import { ThemeProvider } from "@/theme/ThemeContext";
 import { AppShell } from "./AppShell";
 
 vi.mock("@/auth/AuthContext", () => ({
@@ -115,5 +118,93 @@ describe("Layout responsivo AppShell (DAS-05)", () => {
 
     expect(screen.getByRole("complementary", { name: /barra lateral/i })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: /navegação mobile/i })).not.toBeInTheDocument();
+  });
+
+  it("alterna entre tema claro e escuro aplicando classe .dark e salvando preferência", () => {
+    localStorage.clear();
+    document.documentElement.classList.remove("dark");
+    mockDesktopMatchMedia(true);
+
+    const firstRender = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/" element={<div>Conteúdo Hoje</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const toggleBtn = screen.getByRole("button", { name: /alternar tema/i });
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+
+    fireEvent.click(toggleBtn);
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(localStorage.getItem("aprovaflow.theme")).toBe("dark");
+
+    firstRender.unmount();
+
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/" element={<div>Conteúdo Hoje</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+  });
+
+  it("exibe barra rápida global no desktop para iniciar o próximo tópico ou sessão manual em 1 clique", async () => {
+    mockDesktopMatchMedia(true);
+    vi.spyOn(dashboardApi, "getDashboardToday").mockResolvedValue({
+      hasActivePlan: true,
+      activePlanId: "plan-1",
+      activePlanName: "PRF",
+      nextTopic: {
+        topicId: "top-1",
+        topicName: "Crase",
+        subjectId: "sub-1",
+        subjectName: "Português",
+        subjectColorHex: "#2563EB",
+        externalQuestionsUrl: null,
+      },
+      dueReviewsCount: 0,
+      weeklyStudiedMinutes: 60,
+      weeklyGoalMinutes: 600,
+      currentStreakDays: 7,
+      examProjection: null,
+    });
+
+    render(
+      <ThemeProvider>
+        <FocusTimerProvider>
+          <MemoryRouter initialEntries={["/desempenho"]}>
+            <Routes>
+              <Route element={<AppShell />}>
+                <Route path="/desempenho" element={<div>Tela Desempenho</div>} />
+                <Route path="/foco" element={<div>Tela Foco Ativa</div>} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </FocusTimerProvider>
+      </ThemeProvider>,
+    );
+
+    const quickPlayBtn = await screen.findByRole("button", {
+      name: /iniciar próximo tópico no foco/i,
+    });
+    expect(quickPlayBtn).toHaveTextContent(/crase/i);
+    expect(screen.getAllByRole("link")).toHaveLength(5);
+
+    fireEvent.click(quickPlayBtn);
+    await waitFor(() => {
+      expect(screen.getByText("Tela Foco Ativa")).toBeInTheDocument();
+    });
   });
 });

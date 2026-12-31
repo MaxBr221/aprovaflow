@@ -85,10 +85,20 @@ public interface StudySessionRepository extends JpaRepository<StudySession, UUID
             @Param("weekEndExclusive") Instant weekEndExclusive);
 
     @Query("""
+            SELECT MIN(ss.finishedAt)
+            FROM StudySession ss
+            WHERE ss.userId = :userId
+            """)
+    Optional<Instant> findEarliestFinishedAtByUserId(@Param("userId") UUID userId);
+
+    @Query("""
             SELECT new com.aprovaflow.study.SessionAnalyticsRow(
                 s.id,
                 s.name,
                 s.colorHex,
+                t.id,
+                t.name,
+                ss.studyType,
                 ss.durationSeconds,
                 ss.questionsAttempted,
                 ss.questionsCorrect,

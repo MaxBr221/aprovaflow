@@ -13,6 +13,7 @@ public record AiProperties(
         String apiRevision,
         String freeModel,
         String proModel,
+        String fallbackModel,
         Duration timeout,
         Duration pendingReservationTtl,
         int freeMonthlyExtractions,
@@ -24,8 +25,8 @@ public record AiProperties(
     private static final String DEFAULT_REVISION = "2026-05-20";
     private static final String DEFAULT_FREE_MODEL = "gemini-3.5-flash-lite";
     private static final String DEFAULT_PRO_MODEL = "gemini-3.8-flash";
-    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(30);
-    private static final Duration DEFAULT_PENDING_TTL = Duration.ofMinutes(2);
+    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
+    private static final Duration DEFAULT_PENDING_TTL = Duration.ofMinutes(3);
 
     public AiProperties {
         apiKey = apiKey == null ? "" : apiKey.trim();
@@ -33,6 +34,7 @@ public record AiProperties(
         apiRevision = defaultIfBlank(apiRevision, DEFAULT_REVISION);
         freeModel = defaultIfBlank(freeModel, DEFAULT_FREE_MODEL);
         proModel = defaultIfBlank(proModel, DEFAULT_PRO_MODEL);
+        fallbackModel = fallbackModel == null ? "" : fallbackModel.trim();
         timeout = requirePositiveDuration(timeout, DEFAULT_TIMEOUT, "timeout");
         pendingReservationTtl = requirePositiveDuration(
                 pendingReservationTtl,
@@ -50,6 +52,10 @@ public record AiProperties(
 
     public boolean hasApiKey() {
         return !apiKey.isEmpty();
+    }
+
+    public boolean hasFallbackModel() {
+        return !fallbackModel.isEmpty();
     }
 
     public AiModelSelection modelSelectionFor(PlanType planType) {
@@ -93,6 +99,7 @@ public record AiProperties(
                 + ", apiRevision='" + apiRevision + "'"
                 + ", freeModel='" + freeModel + "'"
                 + ", proModel='" + proModel + "'"
+                + ", fallbackModel='" + fallbackModel + "'"
                 + ", timeout=" + timeout
                 + ", pendingReservationTtl=" + pendingReservationTtl
                 + ", freeMonthlyExtractions=" + freeMonthlyExtractions

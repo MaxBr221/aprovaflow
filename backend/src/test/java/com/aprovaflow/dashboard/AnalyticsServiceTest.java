@@ -12,6 +12,7 @@ import com.aprovaflow.study.FatigueLevel;
 import com.aprovaflow.study.FatigueThermometerService;
 import com.aprovaflow.study.SessionAnalyticsRow;
 import com.aprovaflow.study.StudySessionRepository;
+import com.aprovaflow.study.StudyType;
 import com.aprovaflow.user.PlanLimitsPolicy;
 import java.time.Clock;
 import java.time.Instant;
@@ -228,5 +229,146 @@ class AnalyticsServiceTest {
         assertThat(dez.label()).isEqualTo("dez/26");
         assertThat(dez.hours()).isEqualByComparingTo("1.50");
         assertThat(dez.accuracyRate()).isEqualByComparingTo("90.00");
+    }
+
+    @Test
+    void computesHoursBySubjectHoursByStudyTypeAndDurationHistogramBins() {
+        UUID penalId = UUID.randomUUID();
+        UUID portId = UUID.randomUUID();
+        UUID constId = UUID.randomUUID();
+
+        Instant expectedStart = LocalDate.of(2026, 12, 22).atStartOfDay(ZoneOffset.UTC).toInstant();
+        Instant expectedEndExclusive = LocalDate.of(2026, 12, 29).atStartOfDay(ZoneOffset.UTC).toInstant();
+
+        // Total: 1200 + 1800 + 3000 + 4800 = 10800s (3.00h = 180 min) em 4 sessões
+        List<SessionAnalyticsRow> rows = List.of(
+                // 20 min (<25m) | LAW | 0q
+                new SessionAnalyticsRow(
+                        constId, "Constitucional", "#7C3AED", StudyType.LAW, 1200, 0, 0,
+                        Instant.parse("2026-12-23T10:00:00Z"),
+                        Instant.parse("2026-12-23T10:20:00Z")),
+                // 30 min (25-44m) | REVIEW | 20q, 14c (70%)
+                new SessionAnalyticsRow(
+                        penalId, "Direito Penal", "#DC2626", StudyType.REVIEW, 1800, 20, 14,
+                        Instant.parse("2026-12-24T11:00:00Z"),
+                        Instant.parse("2026-12-24T11:30:00Z")),
+                // 50 min (45-59m) | QUESTIONS | 40q, 36c (90%)
+                new SessionAnalyticsRow(
+                        portId, "Português", "#2563EB", StudyType.QUESTIONS, 3000, 40, 36,
+                        Instant.parse("2026-12-26T09:00:00Z"),
+                        Instant.parse("2026-12-26T09:50:00Z")),
+                // 80 min (60+m) | THEORY | 0q
+                new SessionAnalyticsRow(
+                        penalId, "Direito Penal", "#DC2626", StudyType.THEORY, 4800, 0, 0,
+                        Instant.parse("2026-12-28T14:00:00Z"),
+                        Instant.parse("2026-12-28T15:20:00Z")));
+
+        when(studySessionRepository.findAnalyticsRowsByUserIdAndFinishedAtBetween(
+                USER_ID, expectedStart, expectedEndExclusive))
+                .thenReturn(rows);
+
+        AnalyticsResponse response = service.getAnalytics(USER_ID, "week");
+
+        // 1. Horas por Matéria (inclui matérias só de teoria/lei seca, ordenado por tempo desc)
+        assertThat(response.hoursBySubject()).hasSize(3);
+        SubjectStudyDistributionResponse topSubject = response.hoursBySubject().get(0);
+        assertThat(topSubject.subjectName()).isEqualTo("Direito Penal");
+        assertThat(topSubject.totalMinutes()).isEqualTo(110);
+        assertThat(topSubject.hours()).isEqualByComparingTo("1.83");
+        assertThat(topSubject.percentage()).isEqualByComparingTo("61.11");
+        assertThat(topSubject.sessionCount()).isEqualTo(2L);
+        assertThat(topSubject.accuracyRate()).isEqualByComparingTo("70.00");
+
+        assertThat(response.hoursBySubject().get(1).subjectName()).isEqualTo("Português");
+        assertThat(response.hoursBySubject().get(1).percentage()).isEqualByComparingTo("27.78");
+        assertThat(response.hoursBySubject().get(2).subjectName()).isEqualTo("Constitucional");
+        assertThat(response.hoursBySubject().get(2).accuracyRate()).isNull();
+        assertThat(response.hoursBySubject().get(2).percentage()).isEqualByComparingTo("11.11");
+
+        // 2. Horas por Tipo de Estudo (4 tipos canônicos presentes com % exato)
+        assertThat(response.hoursByStudyType()).hasSize(4);
+        StudyTypeDistributionResponse theory = response.hoursByStudyType().stream()
+                .filter(item -> item.studyType() == StudyType.THEORY)
+                .findFirst()
+                .orElseThrow();
+        assertThat(theory.label()).isEqualTo("Teoria");
+        assertThat(theory.totalMinutes()).isEqualTo(80);
+        assertThat(theory.percentage()).isEqualByComparingTo("44.44");
+
+        StudyTypeDistributionResponse questions = response.hoursByStudyType().stream()
+                .filter(item -> item.studyType() == StudyType.QUESTIONS)
+                .findFirst()
+                .orElseThrow();
+        assertThat(questions.label()).isEqualTo("Questões");
+        assertThat(questions.percentage()).isEqualByComparingTo("27.78");
+        assertThat(questions.accuracyRate()).isEqualByComparingTo("90.00");
+
+        StudyTypeDistributionResponse review = response.hoursByStudyType().stream()
+                .filter(item -> item.studyType() == StudyType.REVIEW)
+                .findFirst()
+                .orElseThrow();
+        assertThat(review.percentage()).isEqualByComparingTo("16.67");
+
+        StudyTypeDistributionResponse law = response.hoursByStudyType().stream()
+                .filter(item -> item.studyType() == StudyType.LAW)
+                .findFirst()
+                .orElseThrow();
+        assertThat(law.label()).isEqualTo("Lei Seca");
+        assertThat(law.percentage()).isEqualByComparingTo("11.11");
+
+        // 3. Histograma por faixa de duração (<25, 25-44, 45-59, 60+)
+        assertThat(response.durationHistogram()).hasSize(4);
+        assertThat(response.durationHistogram())
+                .extracting(DurationHistogramBinResponse::key)
+                .containsExactly("UNDER_25", "FROM_25_TO_44", "FROM_45_TO_59", "AT_LEAST_60");
+        assertThat(response.durationHistogram())
+                .extracting(DurationHistogramBinResponse::sessionCount)
+                .containsExactly(1L, 1L, 1L, 1L);
+        assertThat(response.durationHistogram().get(1).accuracyRate()).isEqualByComparingTo("70.00");
+        assertThat(response.durationHistogram().get(3).sessionPercentage()).isEqualByComparingTo("25.00");
+    }
+
+    @Test
+    void computesAllAndCustomWindowsStackedTimelineAndTopicDrilldown() {
+        UUID penalId = UUID.randomUUID();
+        UUID portId = UUID.randomUUID();
+        UUID craseId = UUID.randomUUID();
+        UUID delitoId = UUID.randomUUID();
+
+        // range=all começa na data da 1ª sessão registrada (2026-12-01 até 2026-12-28 = 28 dias -> buckets semanais)
+        Instant earliest = Instant.parse("2026-12-01T10:00:00Z");
+        Instant endExclusive = LocalDate.of(2026, 12, 29).atStartOfDay(ZoneOffset.UTC).toInstant();
+        when(studySessionRepository.findEarliestFinishedAtByUserId(USER_ID))
+                .thenReturn(java.util.Optional.of(earliest));
+
+        List<SessionAnalyticsRow> rows = List.of(
+                new SessionAnalyticsRow(
+                        portId, "Português", "#2563EB", craseId, "Crase", StudyType.QUESTIONS,
+                        3600, 30, 27, earliest, Instant.parse("2026-12-01T11:00:00Z")),
+                new SessionAnalyticsRow(
+                        penalId, "Direito Penal", "#DC2626", delitoId, "Teoria do Crime", StudyType.THEORY,
+                        5400, 20, 8, Instant.parse("2026-12-22T09:00:00Z"), Instant.parse("2026-12-22T10:30:00Z")));
+
+        when(studySessionRepository.findAnalyticsRowsByUserIdAndFinishedAtBetween(
+                USER_ID, LocalDate.of(2026, 12, 1).atStartOfDay(ZoneOffset.UTC).toInstant(), endExclusive))
+                .thenReturn(rows);
+
+        AnalyticsResponse allResponse = service.getAnalytics(USER_ID, "all", null, null, penalId);
+        assertThat(allResponse.range()).isEqualTo(AnalyticsRange.ALL);
+        assertThat(allResponse.startDate()).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(allResponse.endDate()).isEqualTo(TODAY_UTC);
+        assertThat(allResponse.stackedTimeline()).isNotEmpty();
+        assertThat(allResponse.stackedTimeline().stream().mapToInt(TimelineBucketResponse::totalMinutes).sum())
+                .isEqualTo(150);
+
+        // Filtrado para penalId -> hoursByTopic traz apenas tópicos de Direito Penal
+        assertThat(allResponse.hoursByTopic()).hasSize(1);
+        assertThat(allResponse.hoursByTopic().getFirst().topicName()).isEqualTo("Teoria do Crime");
+        assertThat(allResponse.hoursByTopic().getFirst().totalMinutes()).isEqualTo(90);
+        assertThat(allResponse.hoursByTopic().getFirst().accuracyRate()).isEqualByComparingTo("40.00");
+
+        // range=custom sem datas -> 400 BadRequestException
+        assertThatThrownBy(() -> service.getAnalytics(USER_ID, "custom", null, null, null))
+                .isInstanceOf(BadRequestException.class);
     }
 }

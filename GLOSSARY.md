@@ -39,3 +39,20 @@ _Avoid_: Combo, pontuação
 **Simulado**:
 Avaliação completa realizada por um **Estudante** e vinculada a um **Edital**, com data de aplicação, critério de pontuação e contagem de acertos, erros e em branco para apuração determinística de nota bruta e líquida.
 _Avoid_: Prova avulsa, miniteste, bateria de questões
+
+**Flashcard (Caderno de Erros)**:
+Ficha de memorização ativa vinculada a um **Tópico** do **Estudante**, nos formatos Pergunta/Resposta (`BASIC`) ou Lacuna (`CLOZE`, exclusivo Pro), com ações simples **`Errei`** (rever no treino) e **`Acertei`** (concluir e sair da fila).
+_Avoid_: Anotação solta, baralho avulso sem tópico
+
+### Dias de Folga da Ofensiva (`restWeekdays`)
+
+Até 2 dias fixos da semana (quantidade `0`, `1` ou `2` configurada em etapas pelo estudante, livre nos planos Free e Pro) nos quais a ausência de sessões não quebra nem reinicia `currentStreakDays`; estudar normalmente nesses dias ainda incrementa a ofensiva.
+
+_Avoid_: Mais de 2 folgas por semana ou pausa retroativa sem regra fixa
+
+### Mini-Simulado Inédito com IA
+
+Bateria curta (3 a 5 questões inéditas no estilo Cebraspe ou múltipla escolha) exclusiva do plano Pro, gerada sob demanda a partir das anotações pendentes do Caderno de Erros e tópicos frágeis, com gabarito comentado imediato e salvamento de erro em 1 clique.
+
+_Avoid_: Banco estático de questões prontas sem relação com os erros do aluno
+

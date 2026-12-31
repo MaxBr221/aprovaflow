@@ -6,12 +6,14 @@ import {
   Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
 import { Button } from "@/components/ui/button";
+import { SHARED_CHART_TOOLTIP_STYLE } from "@/dashboard/analyticsChartStyle";
 import { extractApiErrorMessage } from "@/lib/api";
 import { listStudyPlans } from "@/plans/studyPlansApi";
 import type { StudyPlan } from "@/plans/types";
@@ -38,6 +40,35 @@ interface ChartPoint {
   netScore: number;
 }
 
+const TARGET_SCORE_STORAGE_PREFIX = "aprovaflow.mockExamTargetScore.";
+
+function loadSavedTargetScore(planId: string): string {
+  if (!planId || typeof window === "undefined") {
+    return "";
+  }
+  try {
+    return window.localStorage.getItem(`${TARGET_SCORE_STORAGE_PREFIX}${planId}`) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function persistTargetScore(planId: string, rawValue: string): void {
+  if (!planId || typeof window === "undefined") {
+    return;
+  }
+  try {
+    const trimmed = rawValue.trim();
+    if (!trimmed) {
+      window.localStorage.removeItem(`${TARGET_SCORE_STORAGE_PREFIX}${planId}`);
+      return;
+    }
+    window.localStorage.setItem(`${TARGET_SCORE_STORAGE_PREFIX}${planId}`, trimmed);
+  } catch {
+    // Ignore storage restriction errors.
+  }
+}
+
 export function MockExamsPanel() {
   const [plans, setPlans] = useState<StudyPlan[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<string>("");
@@ -49,6 +80,7 @@ export function MockExamsPanel() {
   const [editingExam, setEditingExam] = useState<MockExam | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [targetScoreInput, setTargetScoreInput] = useState("");
 
   const activeControllerRef = useRef<AbortController | null>(null);
 
@@ -136,6 +168,32 @@ export function MockExamsPanel() {
   );
 
   const countdown = overview ? buildExamCountdownState(overview) : null;
+  const effectivePlanId = selectedPlanId || overview?.planId || "";
+
+  useEffect(() => {
+    setTargetScoreInput(loadSavedTargetScore(effectivePlanId));
+  }, [effectivePlanId]);
+
+  const parsedTargetScore =
+    targetScoreInput.trim() === ""
+      ? null
+      : Number(targetScoreInput.trim().replace(",", "."));
+  const validTargetScore =
+    parsedTargetScore !== null &&
+    Number.isFinite(parsedTargetScore) &&
+    parsedTargetScore >= 0
+      ? parsedTargetScore
+      : null;
+
+  const targetDelta =
+    validTargetScore !== null && overview?.latestNetScore !== null && overview?.latestNetScore !== undefined
+      ? overview.latestNetScore - validTargetScore
+      : null;
+
+  function handleTargetScoreChange(nextValue: string) {
+    setTargetScoreInput(nextValue);
+    persistTargetScore(effectivePlanId || "default", nextValue);
+  }
 
   return (
     <section
@@ -264,6 +322,67 @@ export function MockExamsPanel() {
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/80 bg-muted/20 px-4 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  htmlFor="mock-exam-target-score"
+                  className="font-medium text-foreground"
+                >
+                  Nota de corte alvo
+                </label>
+                <input
+                  id="mock-exam-target-score"
+                  aria-label="Nota de corte"
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  placeholder="Ex: 70"
+                  value={targetScoreInput}
+                  onChange={(e) => handleTargetScoreChange(e.target.value)}
+                  className="h-8 w-24 rounded-md border border-input bg-background px-2.5 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                />
+              </div>
+
+              {targetDelta !== null && (
+                <span
+                  className={
+                    targetDelta >= 0
+                      ? "rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-300"
+                      : "rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 font-medium text-amber-800 dark:text-amber-300"
+                  }
+                >
+                  {targetDelta >= 0
+                    ? `Acima da nota de corte (+${formatScoreTwoDecimalsPtBr(targetDelta)})`
+                    : `Faltam ${formatScoreTwoDecimalsPtBr(Math.abs(targetDelta))} pts para o corte`}
+                </span>
+              )}
+            </div>
+
+            {(() => {
+              const latestExam = overview.items.at(-1);
+              if (
+                !latestExam ||
+                latestExam.wrongAnswers <= 0 ||
+                latestExam.wrongPenalty <= 0
+              ) {
+                return null;
+              }
+              const lostPoints = latestExam.wrongAnswers * latestExam.wrongPenalty;
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                  <p>
+                    Detector de Chute: os {latestExam.wrongAnswers} erros descontaram -
+                    {formatScoreTwoDecimalsPtBr(lostPoints)} pts no último simulado (bruta{" "}
+                    {formatScoreTwoDecimalsPtBr(latestExam.rawScore)} → líquida{" "}
+                    {formatScoreTwoDecimalsPtBr(latestExam.netScore)}).
+                  </p>
+                  <span className="font-medium">
+                    Deixar em branco preserva pontos quando há dúvida alta.
+                  </span>
+                </div>
+              );
+            })()}
+
             {overview.items.length === 0 ? (
               <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
                 Nenhum simulado registrado para este edital ainda. Clique em &ldquo;Registrar simulado&rdquo; para acompanhar sua evolução.
@@ -283,16 +402,17 @@ export function MockExamsPanel() {
                       data={chartData}
                       margin={{ top: 8, right: 16, left: 0, bottom: 4 }}
                     >
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <CartesianGrid strokeDasharray="3 3" stroke="currentColor" strokeOpacity={0.16} vertical={false} />
                       <XAxis
                         dataKey="pointKey"
-                        tick={{ fontSize: 12 }}
+                        tick={{ fontSize: 12, fill: "currentColor" }}
                         tickFormatter={(key: string) =>
                           dateLabelByPointKey.get(key) ?? key
                         }
                       />
-                      <YAxis tick={{ fontSize: 12 }} width={44} />
+                      <YAxis tick={{ fontSize: 12, fill: "currentColor" }} width={44} />
                       <Tooltip
+                        contentStyle={SHARED_CHART_TOOLTIP_STYLE}
                         labelFormatter={(_label, payload) => {
                           const row = payload?.[0]?.payload as ChartPoint | undefined;
                           return row
@@ -301,6 +421,19 @@ export function MockExamsPanel() {
                         }}
                       />
                       <Legend />
+                      {validTargetScore !== null && (
+                        <ReferenceLine
+                          y={validTargetScore}
+                          stroke="#F59E0B"
+                          strokeDasharray="4 4"
+                          label={{
+                            value: `Corte ${formatScoreTwoDecimalsPtBr(validTargetScore)}`,
+                            position: "insideTopRight",
+                            fill: "#F59E0B",
+                            fontSize: 11,
+                          }}
+                        />
+                      )}
                       <Line
                         type="monotone"
                         dataKey="rawScore"

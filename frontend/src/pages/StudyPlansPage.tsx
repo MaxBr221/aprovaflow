@@ -20,6 +20,7 @@ import { AiEditalExtractorPanel } from "@/components/plans/AiEditalExtractorPane
 import { Button } from "@/components/ui/button";
 import { PageLoadingSkeleton } from "@/components/ui/PageLoadingSkeleton";
 import { extractApiErrorMessage } from "@/lib/api";
+import { readUserStorage, writeUserStorage } from "@/lib/persistedState";
 import {
   activateStudyPlan,
   createStudyPlan,
@@ -62,6 +63,31 @@ const TEMPLATE_OPTIONS: ReadonlyArray<{
     buttonLabel: "Template Administrativo",
     subtitle: "Autarquias e ministérios (6 matérias)",
   },
+  {
+    type: "INSS",
+    buttonLabel: "Template INSS",
+    subtitle: "Técnico do Seguro Social (6 matérias)",
+  },
+  {
+    type: "BANCOS",
+    buttonLabel: "Template Bancos",
+    subtitle: "Banco do Brasil e Caixa (5 matérias)",
+  },
+  {
+    type: "FISCAL",
+    buttonLabel: "Template Fiscal",
+    subtitle: "Receita Federal e SEFAZs (6 matérias)",
+  },
+  {
+    type: "OAB",
+    buttonLabel: "Template OAB",
+    subtitle: "Exame de Ordem 1ª Fase (6 áreas)",
+  },
+  {
+    type: "ENEM",
+    buttonLabel: "Template ENEM",
+    subtitle: "4 áreas + Redação (6 frentes)",
+  },
 ];
 
 type PlanFormMode = "closed" | "create" | "edit";
@@ -70,14 +96,23 @@ export function StudyPlansPage() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const checkoutQueryStatus = searchParams.get("checkout");
+  const initialSavedNav = readUserStorage<{
+    selectedPlanId?: string | null;
+    selectedSubjectId?: string | null;
+    aiExtractorOpen?: boolean;
+  }>("plans_nav", user?.id);
   const [entitlements, setEntitlements] = useState<PlanEntitlements | null>(null);
   const [plans, setPlans] = useState<StudyPlan[]>([]);
   const [loadingPlans, setLoadingPlans] = useState(true);
-  const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [selectedPlanId, setSelectedPlanId] = useState<string | null>(() =>
+    typeof initialSavedNav?.selectedPlanId === "string" ? initialSavedNav.selectedPlanId : null,
+  );
 
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [loadingSubjects, setLoadingSubjects] = useState(false);
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(() =>
+    typeof initialSavedNav?.selectedSubjectId === "string" ? initialSavedNav.selectedSubjectId : null,
+  );
 
   const [topics, setTopics] = useState<Topic[]>([]);
   const [loadingTopics, setLoadingTopics] = useState(false);
@@ -100,8 +135,21 @@ export function StudyPlansPage() {
   const [mergeActivate, setMergeActivate] = useState(false);
   const [mergeSummaryBanner, setMergeSummaryBanner] = useState<string | null>(null);
   const [aiQuota, setAiQuota] = useState<AiQuotaSummary | null>(null);
-  const [aiExtractorOpen, setAiExtractorOpen] = useState(false);
+  const [aiExtractorOpen, setAiExtractorOpen] = useState<boolean>(() =>
+    Boolean(initialSavedNav?.aiExtractorOpen),
+  );
   const [aiImportBanner, setAiImportBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user?.id) {
+      return;
+    }
+    writeUserStorage("plans_nav", user.id, {
+      selectedPlanId,
+      selectedSubjectId,
+      aiExtractorOpen,
+    });
+  }, [user?.id, selectedPlanId, selectedSubjectId, aiExtractorOpen]);
 
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId) ?? null;
   const selectedSubject =
@@ -582,6 +630,7 @@ export function StudyPlansPage() {
 
       {aiExtractorOpen && (
         <AiEditalExtractorPanel
+          userId={user?.id ?? null}
           quota={aiQuota}
           hasExistingPlans={plans.length > 0}
           canStartExtraction={canStartAiExtraction}
@@ -601,7 +650,7 @@ export function StudyPlansPage() {
           <Sparkles className="size-4 text-primary" aria-hidden="true" />
           <h2 className="text-sm font-semibold">Comece em 1 clique com um template pronto</h2>
         </div>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {TEMPLATE_OPTIONS.map((tpl) => (
             <Button
               key={tpl.type}
@@ -825,7 +874,7 @@ export function StudyPlansPage() {
                       <div className="flex items-start justify-between gap-2">
                         <span className="font-semibold">{plan.name}</span>
                         {plan.active && (
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                             <CheckCircle2 className="size-3" aria-hidden="true" />
                             Ativo
                           </span>
@@ -857,7 +906,7 @@ export function StudyPlansPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-xl font-bold tracking-tight">{selectedPlan.name}</h2>
                       {selectedPlan.active && (
-                        <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+                        <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                           Edital ativo
                         </span>
                       )}

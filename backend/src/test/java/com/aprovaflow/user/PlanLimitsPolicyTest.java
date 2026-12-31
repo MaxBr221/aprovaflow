@@ -85,4 +85,94 @@ class PlanLimitsPolicyTest {
         assertThatThrownBy(() -> user.updatePlanType(null, NOW))
                 .isInstanceOf(BusinessRuleException.class);
     }
+
+    @Test
+    void enforcesMax10ErrorNotesForFreeAndUnlimitedForPro() {
+        User freeUser = User.createLocal("Ana", "ana@example.com", BCRYPT_HASH, NOW);
+        User proUser = User.createLocal("Bruno", "bruno@example.com", BCRYPT_HASH, NOW);
+        proUser.updatePlanType(PlanType.PRO, NOW);
+
+        when(userRepository.findById(freeUser.getId())).thenReturn(Optional.of(freeUser));
+        when(userRepository.findById(proUser.getId())).thenReturn(Optional.of(proUser));
+
+        policy.requireErrorNoteCreationAllowed(freeUser.getId(), 9L);
+        assertThatThrownBy(() -> policy.requireErrorNoteCreationAllowed(freeUser.getId(), 10L))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("Pro");
+
+        policy.requireErrorNoteCreationAllowed(proUser.getId(), 250L);
+
+        assertThat(policy.maxErrorNotesFor(freeUser.getId())).isEqualTo(10);
+        assertThat(policy.maxErrorNotesFor(proUser.getId())).isNull();
+    }
+
+    @Test
+    void enforces7DayAnalyticsWindowForFreeAndUnlocksAllAndCustomForPro() {
+        User freeUser = User.createLocal("Ana", "ana@example.com", BCRYPT_HASH, NOW);
+        User proUser = User.createLocal("Bruno", "bruno@example.com", BCRYPT_HASH, NOW);
+        proUser.updatePlanType(PlanType.PRO, NOW);
+
+        when(userRepository.findById(freeUser.getId())).thenReturn(Optional.of(freeUser));
+        when(userRepository.findById(proUser.getId())).thenReturn(Optional.of(proUser));
+
+        LocalDate today = LocalDate.of(2026, 12, 28);
+        // Free pode ver [2026-12-22 .. 2026-12-28], mas não voltar uma semana (2026-12-15 .. 2026-12-21) nem all/custom
+        policy.requireAnalyticsWindowAllowed(
+                freeUser.getId(), com.aprovaflow.dashboard.AnalyticsRange.WEEK, today.minusDays(6), today, today);
+        assertThatThrownBy(() -> policy.requireAnalyticsWindowAllowed(
+                freeUser.getId(), com.aprovaflow.dashboard.AnalyticsRange.WEEK, today.minusDays(13), today.minusDays(7), today))
+                .isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> policy.requireAnalyticsWindowAllowed(
+                freeUser.getId(), com.aprovaflow.dashboard.AnalyticsRange.ALL, today.minusDays(30), today, today))
+                .isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> policy.requireAnalyticsWindowAllowed(
+                freeUser.getId(), com.aprovaflow.dashboard.AnalyticsRange.CUSTOM, today.minusDays(3), today, today))
+                .isInstanceOf(BusinessRuleException.class);
+
+        // Pro tem janela irrestrita
+        policy.requireAnalyticsWindowAllowed(
+                proUser.getId(), com.aprovaflow.dashboard.AnalyticsRange.ALL, today.minusDays(400), today, today);
+        policy.requireAnalyticsWindowAllowed(
+                proUser.getId(), com.aprovaflow.dashboard.AnalyticsRange.CUSTOM, today.minusDays(45), today, today);
+    }
+
+    @Test
+    void blocksClozeFlashcardsForFreeAndAllowsForPro() {
+        User freeUser = User.createLocal("Ana", "ana@example.com", BCRYPT_HASH, NOW);
+        User proUser = User.createLocal("Bruno", "bruno@example.com", BCRYPT_HASH, NOW);
+        proUser.updatePlanType(PlanType.PRO, NOW);
+
+        when(userRepository.findById(freeUser.getId())).thenReturn(Optional.of(freeUser));
+        when(userRepository.findById(proUser.getId())).thenReturn(Optional.of(proUser));
+
+        policy.requireErrorNoteCardTypeAllowed(freeUser.getId(), com.aprovaflow.study.FlashcardType.BASIC);
+        assertThatThrownBy(() -> policy.requireErrorNoteCardTypeAllowed(
+                freeUser.getId(), com.aprovaflow.study.FlashcardType.CLOZE))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("Pro");
+
+        policy.requireErrorNoteCardTypeAllowed(proUser.getId(), com.aprovaflow.study.FlashcardType.BASIC);
+        policy.requireErrorNoteCardTypeAllowed(proUser.getId(), com.aprovaflow.study.FlashcardType.CLOZE);
+    }
+
+    @Test
+    void blocksMultimodalImageFlashcardsForFreeAndAllowsForPro() {
+        User freeUser = User.createLocal("Ana", "ana@example.com", BCRYPT_HASH, NOW);
+        User proUser = User.createLocal("Bruno", "bruno@example.com", BCRYPT_HASH, NOW);
+        proUser.updatePlanType(PlanType.PRO, NOW);
+
+        when(userRepository.findById(freeUser.getId())).thenReturn(Optional.of(freeUser));
+        when(userRepository.findById(proUser.getId())).thenReturn(Optional.of(proUser));
+
+        assertThatThrownBy(() -> policy.requireMultimodalFlashcardsAllowed(freeUser.getId()))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("Pro");
+
+        policy.requireMultimodalFlashcardsAllowed(proUser.getId());
+
+        assertThatThrownBy(() -> policy.requireMiniMockExamAiAllowed(freeUser.getId()))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("Pro");
+        policy.requireMiniMockExamAiAllowed(proUser.getId());
+    }
 }

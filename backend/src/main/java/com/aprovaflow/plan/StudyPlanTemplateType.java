@@ -6,7 +6,12 @@ import java.util.Locale;
 public enum StudyPlanTemplateType {
     POLICIAL,
     TRIBUNAIS,
-    ADMINISTRATIVO;
+    ADMINISTRATIVO,
+    INSS,
+    BANCOS,
+    FISCAL,
+    OAB,
+    ENEM;
 
     public static StudyPlanTemplateType fromPath(String rawType) {
         if (rawType == null || rawType.isBlank()) {
@@ -21,6 +26,6 @@ public enum StudyPlanTemplateType {
 
     private static BadRequestException invalidType() {
         return new BadRequestException(
-                "Tipo de template inválido. Valores aceitos: POLICIAL, TRIBUNAIS, ADMINISTRATIVO.");
+                "Tipo de template inválido. Valores aceitos: POLICIAL, TRIBUNAIS, ADMINISTRATIVO, INSS, BANCOS, FISCAL, OAB, ENEM.");
     }
 }

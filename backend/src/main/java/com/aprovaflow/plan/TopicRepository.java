@@ -16,6 +16,16 @@ public interface TopicRepository extends JpaRepository<Topic, UUID> {
     List<Topic> findAllBySubjectIdAndUserIdOrderBySortOrderAscIdAsc(UUID subjectId, UUID userId);
 
     @Query("""
+            SELECT COUNT(t)
+            FROM Topic t
+            JOIN Subject s ON s.id = t.subjectId AND s.userId = t.userId
+            WHERE s.planId = :planId
+              AND t.userId = :userId
+            """)
+    long countTotalByPlanIdAndUserId(
+            @Param("planId") UUID planId, @Param("userId") UUID userId);
+
+    @Query("""
             SELECT t
             FROM Topic t
             JOIN Subject s ON s.id = t.subjectId AND s.userId = t.userId

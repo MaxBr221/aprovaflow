@@ -87,6 +87,7 @@ class DashboardTodayServiceTest {
         assertThat(response.weeklyStudiedMinutes()).isEqualTo(125);
         assertThat(response.weeklyGoalMinutes()).isEqualTo(480);
         assertThat(response.currentStreakDays()).isEqualTo(2);
+        assertThat(response.examProjection()).isNull();
     }
 
     @Test
@@ -136,5 +137,55 @@ class DashboardTodayServiceTest {
 
         DashboardTodayResponse wrapped = service.getToday(student.getId());
         assertThat(wrapped.nextTopic().topicId()).isEqualTo(t0.getId());
+    }
+
+    @Test
+    void computesDeterministicExamProjectionBasedOnRemainingTopicsGoalAndExamDate() {
+        // student.weeklyGoalMinutes = 480 (8h/sem). 10 tópicos pendentes * 90min = 900min (~15h) -> ceil(900*7/480) = 14 dias.
+        LocalDate comfortableExamDate = TODAY_UTC.plusDays(30);
+        StudyPlan planOnTrack = StudyPlan.create(student.getId(), "INSS", null, comfortableExamDate, true, NOW);
+        Subject subject = Subject.create(planOnTrack.getId(), student.getId(), "Previdenciário", "#2563EB", 3, 0, NOW);
+        List<Topic> pending10 = java.util.stream.IntStream.range(0, 10)
+                .mapToObj(i -> Topic.create(subject.getId(), student.getId(), "Tópico " + i, null, i, NOW))
+                .toList();
+
+        when(studyPlanRepository.findByUserIdAndActiveTrue(student.getId())).thenReturn(Optional.of(planOnTrack));
+        when(subjectRepository.findAllByPlanIdAndUserIdOrderByCycleOrderAscIdAsc(planOnTrack.getId(), student.getId()))
+                .thenReturn(List.of(subject));
+        when(topicRepository.countTotalByPlanIdAndUserId(planOnTrack.getId(), student.getId())).thenReturn(20L);
+        when(topicRepository.findPendingByPlanIdAndUserId(planOnTrack.getId(), student.getId())).thenReturn(pending10);
+
+        DashboardTodayResponse onTrack = service.getToday(student.getId());
+        assertThat(onTrack.examProjection()).isNotNull();
+        assertThat(onTrack.examProjection().examDate()).isEqualTo(comfortableExamDate);
+        assertThat(onTrack.examProjection().daysUntilExam()).isEqualTo(30L);
+        assertThat(onTrack.examProjection().totalTopicsCount()).isEqualTo(20L);
+        assertThat(onTrack.examProjection().completedTopicsCount()).isEqualTo(10L);
+        assertThat(onTrack.examProjection().pendingTopicsCount()).isEqualTo(10L);
+        assertThat(onTrack.examProjection().completionPercentage()).isEqualTo(50L);
+        assertThat(onTrack.examProjection().estimatedDaysToFinish()).isEqualTo(14);
+        assertThat(onTrack.examProjection().projectedCompletionDate()).isEqualTo(TODAY_UTC.plusDays(14));
+        assertThat(onTrack.examProjection().paceStatus()).isEqualTo("ON_TRACK");
+        assertThat(onTrack.examProjection().requiredMinutesPerWeek()).isEqualTo(210);
+
+        // Quando a prova está em 7 dias: ritmo exige ceil(900*7/7) = 900 min/sem (> 480 atual) -> BEHIND
+        LocalDate tightExamDate = TODAY_UTC.plusDays(7);
+        StudyPlan planBehind = StudyPlan.create(student.getId(), "PF", null, tightExamDate, true, NOW);
+        when(studyPlanRepository.findByUserIdAndActiveTrue(student.getId())).thenReturn(Optional.of(planBehind));
+        when(subjectRepository.findAllByPlanIdAndUserIdOrderByCycleOrderAscIdAsc(planBehind.getId(), student.getId()))
+                .thenReturn(List.of(subject));
+        when(topicRepository.countTotalByPlanIdAndUserId(planBehind.getId(), student.getId())).thenReturn(20L);
+        when(topicRepository.findPendingByPlanIdAndUserId(planBehind.getId(), student.getId())).thenReturn(pending10);
+
+        DashboardTodayResponse behind = service.getToday(student.getId());
+        assertThat(behind.examProjection().paceStatus()).isEqualTo("BEHIND");
+        assertThat(behind.examProjection().requiredMinutesPerWeek()).isEqualTo(900);
+
+        // Quando todos os tópicos foram concluídos -> COMPLETED
+        when(topicRepository.findPendingByPlanIdAndUserId(planBehind.getId(), student.getId())).thenReturn(List.of());
+        DashboardTodayResponse completed = service.getToday(student.getId());
+        assertThat(completed.examProjection().paceStatus()).isEqualTo("COMPLETED");
+        assertThat(completed.examProjection().completionPercentage()).isEqualTo(100L);
+        assertThat(completed.examProjection().estimatedDaysToFinish()).isEqualTo(0);
     }
 }

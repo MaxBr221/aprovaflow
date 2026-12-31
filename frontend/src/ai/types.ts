@@ -65,3 +65,53 @@ export interface CriticalTopicSummary {
   memoryTraps: string[];
   practiceFocus: string;
 }
+
+export interface GeneratedFlashcardDraft {
+  summary: string;
+  answer: string | null;
+  details: string | null;
+  cardType: "BASIC" | "CLOZE";
+}
+
+export interface GenerateFlashcardsAiPayload {
+  topicId?: string | null;
+  sourceText: string;
+  preferredType?: "BASIC" | "CLOZE" | null;
+  maxCards?: number;
+  imageBase64?: string;
+  imageMimeType?: "image/png" | "image/jpeg" | "image/webp";
+}
+
+export interface GenerateFlashcardsAiResponse {
+  usageLogId: string;
+  modelTier: AiModelTier;
+  modelName: string;
+  cards: GeneratedFlashcardDraft[];
+}
+
+export type MiniMockExamBoardStyle = "CEBRASPE" | "MULTIPLE_CHOICE";
+
+export interface GenerateMiniMockExamAiPayload {
+  subjectId?: string | null;
+  boardStyle: MiniMockExamBoardStyle;
+  questionCount: number;
+}
+
+export interface MiniMockExamQuestion {
+  topicId: string;
+  topicName: string;
+  subjectName: string;
+  statement: string;
+  options: string[];
+  correctOptionIndex: number;
+  explanation: string;
+  trapHighlight: string | null;
+}
+
+export interface GenerateMiniMockExamAiResponse {
+  usageLogId: string;
+  modelTier: AiModelTier;
+  modelName: string;
+  boardStyle: MiniMockExamBoardStyle;
+  questions: MiniMockExamQuestion[];
+}

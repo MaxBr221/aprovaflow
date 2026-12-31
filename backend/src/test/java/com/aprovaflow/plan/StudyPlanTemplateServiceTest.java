@@ -43,7 +43,7 @@ class StudyPlanTemplateServiceTest {
 
     @Test
     void createsPlanSubjectsAndTopicsForAllThreeTemplatesWithValidCycleAndSortOrders() {
-        when(studyPlanRepository.existsByUserIdAndActiveTrue(USER_ID)).thenReturn(false, true, true);
+        when(studyPlanRepository.existsByUserIdAndActiveTrue(USER_ID)).thenReturn(false, true, true, true, true, true, true, true);
         when(studyPlanRepository.saveAndFlush(any(StudyPlan.class))).thenAnswer(inv -> inv.getArgument(0));
         when(subjectRepository.saveAllAndFlush(anyList())).thenAnswer(inv -> inv.getArgument(0));
         when(topicRepository.saveAllAndFlush(anyList())).thenAnswer(inv -> inv.getArgument(0));
@@ -51,6 +51,11 @@ class StudyPlanTemplateServiceTest {
         StudyPlanResponse policial = service.createFromTemplate(USER_ID, "  policial  ");
         StudyPlanResponse tribunais = service.createFromTemplate(USER_ID, "TRIBUNAIS");
         StudyPlanResponse administrativo = service.createFromTemplate(USER_ID, "Administrativo");
+        StudyPlanResponse inss = service.createFromTemplate(USER_ID, "inss");
+        StudyPlanResponse bancos = service.createFromTemplate(USER_ID, "BANCOS");
+        StudyPlanResponse fiscal = service.createFromTemplate(USER_ID, "fiscal");
+        StudyPlanResponse oab = service.createFromTemplate(USER_ID, "OAB");
+        StudyPlanResponse enem = service.createFromTemplate(USER_ID, "enem");
 
         assertThat(policial.active()).isTrue();
         assertThat(policial.name()).containsIgnoringCase("Policia");
@@ -58,6 +63,11 @@ class StudyPlanTemplateServiceTest {
         assertThat(tribunais.name()).containsIgnoringCase("Tribunais");
         assertThat(administrativo.active()).isFalse();
         assertThat(administrativo.name()).containsIgnoringCase("Administrativ");
+        assertThat(inss.name()).containsIgnoringCase("INSS");
+        assertThat(bancos.name()).containsIgnoringCase("Banc");
+        assertThat(fiscal.name()).containsIgnoringCase("Fisca");
+        assertThat(oab.name()).containsIgnoringCase("OAB");
+        assertThat(enem.name()).containsIgnoringCase("ENEM");
     }
 
     @Test
@@ -98,7 +108,7 @@ class StudyPlanTemplateServiceTest {
 
     @Test
     void rejectsUnknownOrBlankTemplateTypeWith400BadRequest() {
-        assertThatThrownBy(() -> service.createFromTemplate(USER_ID, "FISCAL"))
+        assertThatThrownBy(() -> service.createFromTemplate(USER_ID, "DIPLOMATA"))
                 .isInstanceOf(BadRequestException.class);
         assertThatThrownBy(() -> service.createFromTemplate(USER_ID, "   "))
                 .isInstanceOf(BadRequestException.class);

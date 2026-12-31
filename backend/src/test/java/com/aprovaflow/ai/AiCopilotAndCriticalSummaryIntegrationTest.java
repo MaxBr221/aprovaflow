@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.aprovaflow.plan.StudyPlanRepository;
 import com.aprovaflow.ratelimit.RateLimitProperties;
 import com.aprovaflow.study.StudySessionRepository;
+import com.aprovaflow.study.TopicErrorNoteRepository;
 import com.aprovaflow.user.PlanType;
 import com.aprovaflow.user.User;
 import com.aprovaflow.user.UserRepository;
@@ -78,6 +79,9 @@ class AiCopilotAndCriticalSummaryIntegrationTest {
     private StudySessionRepository studySessionRepository;
 
     @Autowired
+    private TopicErrorNoteRepository topicErrorNoteRepository;
+
+    @Autowired
     private AiUsageLogRepository usageLogRepository;
 
     @Autowired
@@ -90,6 +94,7 @@ class AiCopilotAndCriticalSummaryIntegrationTest {
     void cleanDatabase() {
         stubAiClient.reset();
         usageLogRepository.deleteAll();
+        topicErrorNoteRepository.deleteAll();
         studySessionRepository.deleteAll();
         studyPlanRepository.deleteAll();
         userRepository.deleteAll();
@@ -271,6 +276,203 @@ class AiCopilotAndCriticalSummaryIntegrationTest {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    void generatesFlashcardDraftsWithAiRespectingFreeClozeGateAndTopicOwnership() throws Exception {
+        mockMvc.perform(post("/api/v1/ai/flashcards/generate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceText\":\"Texto com mais de quinze caracteres.\"}"))
+                .andExpect(status().isUnauthorized());
+
+        Session marina = registerAndLogin("Paula", "paula-fc@example.com", "SenhaPaula!2026");
+        User verifiedPaula = userRepository.findById(marina.userId()).orElseThrow();
+        verifiedPaula.markEmailVerified(Instant.now());
+        userRepository.saveAndFlush(verifiedPaula);
+
+        String planJson = mockMvc.perform(post("/api/v1/plans/templates/POLICIAL")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + marina.accessToken()))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String planId = objectMapper.readTree(planJson).path("id").asText();
+
+        String subjectsJson = mockMvc.perform(get("/api/v1/plans/" + planId + "/subjects")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + marina.accessToken()))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String firstSubjectId = objectMapper.readTree(subjectsJson).get(0).path("id").asText();
+
+        String topicsJson = mockMvc.perform(get("/api/v1/subjects/" + firstSubjectId + "/topics")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + marina.accessToken()))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String topicId = objectMapper.readTree(topicsJson).get(0).path("id").asText();
+
+        // Free bloqueado ao solicitar Lacuna (Cloze) antes de chamar provedor
+        mockMvc.perform(post("/api/v1/ai/flashcards/generate")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + marina.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "topicId": "%s",
+                                  "sourceText": "O prazo decadencial do mandado de segurança é de 120 dias.",
+                                  "preferredType": "CLOZE",
+                                  "maxCards": 3
+                                }
+                                """.formatted(topicId)))
+                .andExpect(status().isUnprocessableEntity());
+        assertThat(stubAiClient.calls()).isZero();
+
+        // Upgrade para PRO libera modelo STANDARD e Cloze
+        verifiedPaula.updatePlanType(PlanType.PRO, Instant.now());
+        userRepository.saveAndFlush(verifiedPaula);
+
+        stubAiClient.setNextResponse("""
+                {
+                  "cards": [
+                    {
+                      "summary": "O prazo do mandado de segurança é de {{120 dias}}.",
+                      "answer": "120 dias",
+                      "details": "Lei 12.016/2009, art. 23.",
+                      "cardType": "CLOZE"
+                    }
+                  ]
+                }
+                """);
+
+        mockMvc.perform(post("/api/v1/ai/flashcards/generate")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + marina.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "topicId": "%s",
+                                  "sourceText": "O prazo decadencial do mandado de segurança é de 120 dias.",
+                                  "preferredType": "CLOZE",
+                                  "maxCards": 3
+                                }
+                                """.formatted(topicId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.modelTier").value("STANDARD"))
+                .andExpect(jsonPath("$.cards.length()").value(1))
+                .andExpect(jsonPath("$.cards[0].cardType").value("CLOZE"))
+                .andExpect(jsonPath("$.cards[0].answer").value("120 dias"));
+    }
+
+    @Test
+    void enforcesProGateAndGeneratesMiniMockExamAndMultimodalFlashcardsEndToEnd()
+            throws Exception {
+        mockMvc.perform(post("/api/v1/ai/mini-mock-exam/generate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"boardStyle\":\"CEBRASPE\",\"questionCount\":3}"))
+                .andExpect(status().isUnauthorized());
+
+        Session student = registerAndLogin("Renata", "renata-sim@example.com", "SenhaRenata!2026");
+        User verified = userRepository.findById(student.userId()).orElseThrow();
+        verified.markEmailVerified(Instant.now());
+        userRepository.saveAndFlush(verified);
+
+        String samplePng =
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+        // Free bloqueado tanto para print multimodal quanto para mini-simulado inédito sem chamar IA
+        mockMvc.perform(post("/api/v1/ai/flashcards/generate")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sourceText": "",
+                                  "imageBase64": "%s",
+                                  "imageMimeType": "image/png"
+                                }
+                                """.formatted(samplePng)))
+                .andExpect(status().isUnprocessableEntity());
+
+        mockMvc.perform(post("/api/v1/ai/mini-mock-exam/generate")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"boardStyle\":\"CEBRASPE\",\"questionCount\":3}"))
+                .andExpect(status().isUnprocessableEntity());
+        assertThat(stubAiClient.calls()).isZero();
+
+        // Cria edital e cadastra erro no tópico
+        String planJson = mockMvc.perform(post("/api/v1/plans/templates/POLICIAL")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken()))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String planId = objectMapper.readTree(planJson).path("id").asText();
+
+        String subjectId = objectMapper.readTree(
+                        mockMvc.perform(get("/api/v1/plans/" + planId + "/subjects")
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken()))
+                                .andExpect(status().isOk())
+                                .andReturn()
+                                .getResponse()
+                                .getContentAsString())
+                .get(0)
+                .path("id")
+                .asText();
+
+        String topicId = objectMapper.readTree(
+                        mockMvc.perform(get("/api/v1/subjects/" + subjectId + "/topics")
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken()))
+                                .andExpect(status().isOk())
+                                .andReturn()
+                                .getResponse()
+                                .getContentAsString())
+                .get(0)
+                .path("id")
+                .asText();
+
+        mockMvc.perform(post("/api/v1/topics/" + topicId + "/error-notes")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "summary": "Crase é facultativa antes de pronome possessivo feminino singular.",
+                                  "details": "Atenção quando o substantivo estiver subentendido."
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        // Upgrade para PRO libera mini-simulado inédito e print multimodal
+        verified.updatePlanType(PlanType.PRO, Instant.now());
+        userRepository.saveAndFlush(verified);
+
+        stubAiClient.setNextResponse("""
+                {
+                  "questions": [
+                    {
+                      "topicIndex": 1,
+                      "statement": "Julgue: diante de pronome possessivo feminino no singular, o emprego do acento indicativo de crase é proibido.",
+                      "options": ["Certo", "Errado"],
+                      "correctOptionIndex": 1,
+                      "explanation": "Errado. O emprego do sinal indicativo de crase diante de possessivo feminino singular é facultativo.",
+                      "trapHighlight": "Facultativo no singular, não proibido."
+                    }
+                  ]
+                }
+                """);
+
+        mockMvc.perform(post("/api/v1/ai/mini-mock-exam/generate")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"boardStyle\":\"CEBRASPE\",\"questionCount\":3}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.modelTier").value("STANDARD"))
+                .andExpect(jsonPath("$.boardStyle").value("CEBRASPE"))
+                .andExpect(jsonPath("$.questions.length()").value(1))
+                .andExpect(jsonPath("$.questions[0].topicId").value(topicId))
+                .andExpect(jsonPath("$.questions[0].options[0]").value("Certo"))
+                .andExpect(jsonPath("$.questions[0].options[1]").value("Errado"))
+                .andExpect(jsonPath("$.questions[0].correctOptionIndex").value(1));
     }
 
     private void recordSession(

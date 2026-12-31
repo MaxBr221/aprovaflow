@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  APROVAFLOW_IMPORT_FLASHCARD_MESSAGE_TYPE,
   buildFocusImportUrl,
+  buildReviewsImportUrl,
   normalizeAppBaseUrl,
+  sendFlashcardToAprovaFlow,
   sendScoreboardToAprovaFlow,
+  validateFlashcardInput,
   validateScoreboardInput,
   type ChromeBridgeApi,
 } from "./bridge";
@@ -170,6 +174,95 @@ describe("bridge da extensão para /foco (POS-04)", () => {
     expect(created.mode).toBe("createdTab");
     expect(createTab).toHaveBeenCalledWith({
       url: expect.stringContaining("/foco?importScoreboard=1"),
+      active: true,
+    });
+  });
+
+  it("valida flashcard capturado e envia para /revisoes via postMessage ou nova aba", async () => {
+    expect(
+      validateFlashcardInput({
+        source: "TEC_CONCURSOS",
+        summary: "   ",
+        sourceUrl: "https://www.tecconcursos.com.br/s/Q1",
+      }),
+    ).toEqual({
+      ok: false,
+      error: "Informe a pergunta ou trecho da questão para criar o flashcard.",
+    });
+
+    const valid = validateFlashcardInput({
+      source: "TEC_CONCURSOS",
+      summary: "Qual o prazo do mandado de segurança?",
+      answer: "120 dias",
+      details: "Art. 23 da Lei 12.016/2009.",
+      sourceUrl: "https://www.tecconcursos.com.br/s/Q99",
+    });
+    expect(valid).toEqual({
+      ok: true,
+      payload: {
+        source: "TEC_CONCURSOS",
+        summary: "Qual o prazo do mandado de segurança?",
+        answer: "120 dias",
+        details: "Art. 23 da Lei 12.016/2009.",
+        sourceUrl: "https://www.tecconcursos.com.br/s/Q99",
+      },
+    });
+
+    if (!valid.ok) {
+      throw new Error("unexpected");
+    }
+
+    const reviewsUrl = new URL(buildReviewsImportUrl("http://localhost:5173", valid.payload));
+    expect(reviewsUrl.pathname).toBe("/revisoes");
+    expect(reviewsUrl.searchParams.get("importFlashcard")).toBe("1");
+    expect(reviewsUrl.searchParams.get("summary")).toBe("Qual o prazo do mandado de segurança?");
+    expect(reviewsUrl.searchParams.get("answer")).toBe("120 dias");
+
+    const updateTab = vi.fn().mockResolvedValue({});
+    const updateWindow = vi.fn().mockResolvedValue({});
+    const executeScript = vi.fn().mockResolvedValue([{}]);
+    const createTab = vi.fn();
+
+    const reviewsOpenChrome: ChromeBridgeApi = {
+      tabs: {
+        query: vi.fn().mockResolvedValue([
+          { id: 77, windowId: 5, url: "http://localhost:5173/revisoes" },
+        ]),
+        update: updateTab,
+        create: createTab,
+      },
+      windows: { update: updateWindow },
+      scripting: { executeScript },
+    };
+
+    const result = await sendFlashcardToAprovaFlow(valid.payload, {
+      appBaseUrl: "http://localhost:5173",
+      chromeApi: reviewsOpenChrome,
+    });
+    expect(result.mode).toBe("postMessage");
+    expect(executeScript).toHaveBeenCalledWith(
+      expect.objectContaining({
+        args: [APROVAFLOW_IMPORT_FLASHCARD_MESSAGE_TYPE, valid.payload, "http://localhost:5173"],
+      }),
+    );
+    expect(createTab).not.toHaveBeenCalled();
+
+    const emptyChrome: ChromeBridgeApi = {
+      tabs: {
+        query: vi.fn().mockResolvedValue([]),
+        update: updateTab,
+        create: createTab.mockResolvedValue({ id: 88 }),
+      },
+      windows: { update: updateWindow },
+      scripting: { executeScript },
+    };
+    const created = await sendFlashcardToAprovaFlow(valid.payload, {
+      appBaseUrl: "http://localhost:5173",
+      chromeApi: emptyChrome,
+    });
+    expect(created.mode).toBe("createdTab");
+    expect(createTab).toHaveBeenCalledWith({
+      url: expect.stringContaining("/revisoes?importFlashcard=1"),
       active: true,
     });
   });

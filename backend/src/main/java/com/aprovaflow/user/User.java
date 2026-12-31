@@ -2,16 +2,22 @@ package com.aprovaflow.user;
 
 import com.aprovaflow.common.exception.BusinessRuleException;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.Collection;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 
@@ -22,6 +28,7 @@ public class User {
     public static final int DEFAULT_WEEKLY_GOAL_MINUTES = 600;
     public static final int MIN_WEEKLY_GOAL_MINUTES = 1;
     public static final int MAX_WEEKLY_GOAL_MINUTES = 10080;
+    public static final int MAX_REST_WEEKDAYS = 2;
     public static final int MAX_NAME_LENGTH = 120;
     public static final int MAX_EMAIL_LENGTH = 254;
     public static final int MAX_PASSWORD_HASH_LENGTH = 255;
@@ -59,6 +66,10 @@ public class User {
     @Column(name = "last_study_date")
     private LocalDate lastStudyDate;
 
+    @Convert(converter = RestWeekdaysConverter.class)
+    @Column(name = "rest_weekdays", length = 40)
+    private Set<DayOfWeek> restWeekdays = EnumSet.noneOf(DayOfWeek.class);
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -92,6 +103,7 @@ public class User {
         this.weeklyGoalMinutes = weeklyGoalMinutes;
         this.currentStreakDays = currentStreakDays;
         this.lastStudyDate = lastStudyDate;
+        this.restWeekdays = EnumSet.noneOf(DayOfWeek.class);
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt não pode ser nulo");
         this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt não pode ser nulo");
     }
@@ -138,8 +150,17 @@ public class User {
     }
 
     public void updateProfile(String rawName, Integer newWeeklyGoalMinutes, Instant now) {
+        updateProfile(rawName, newWeeklyGoalMinutes, null, now);
+    }
+
+    public void updateProfile(
+            String rawName,
+            Integer newWeeklyGoalMinutes,
+            Collection<DayOfWeek> newRestWeekdays,
+            Instant now) {
         Instant timestamp = requireTimestamp(now);
-        if (rawName == null && newWeeklyGoalMinutes == null) {
+        boolean hasRestChange = newRestWeekdays != null;
+        if (rawName == null && newWeeklyGoalMinutes == null && !hasRestChange) {
             throw new BusinessRuleException("Informe ao menos um campo para atualizar.");
         }
 
@@ -147,10 +168,31 @@ public class User {
         int resolvedGoal = newWeeklyGoalMinutes != null
                 ? validateWeeklyGoalMinutes(newWeeklyGoalMinutes)
                 : this.weeklyGoalMinutes;
+        EnumSet<DayOfWeek> resolvedRestWeekdays = hasRestChange
+                ? validateRestWeekdays(newRestWeekdays)
+                : null;
 
         this.name = resolvedName;
         this.weeklyGoalMinutes = resolvedGoal;
+        if (resolvedRestWeekdays != null) {
+            this.restWeekdays = resolvedRestWeekdays;
+        }
         this.updatedAt = timestamp;
+    }
+
+    private static EnumSet<DayOfWeek> validateRestWeekdays(Collection<DayOfWeek> days) {
+        EnumSet<DayOfWeek> normalized = EnumSet.noneOf(DayOfWeek.class);
+        for (DayOfWeek day : days) {
+            if (day == null) {
+                throw new BusinessRuleException("Dia de folga inválido.");
+            }
+            normalized.add(day);
+        }
+        if (normalized.size() > MAX_REST_WEEKDAYS) {
+            throw new BusinessRuleException(
+                    "Você pode escolher no máximo " + MAX_REST_WEEKDAYS + " dias de folga por semana.");
+        }
+        return normalized;
     }
 
     public void updatePlanType(PlanType newPlanType, Instant now) {
@@ -171,7 +213,8 @@ public class User {
         if (this.lastStudyDate == null) {
             this.currentStreakDays = 1;
             this.lastStudyDate = studyDate;
-        } else if (studyDate.equals(this.lastStudyDate.plusDays(1))) {
+        } else if (studyDate.equals(this.lastStudyDate.plusDays(1))
+                || isRestDayBridge(this.lastStudyDate, studyDate)) {
             this.currentStreakDays += 1;
             this.lastStudyDate = studyDate;
         } else if (studyDate.isAfter(this.lastStudyDate.plusDays(1))) {
@@ -200,16 +243,49 @@ public class User {
         }
 
         LocalDate latest = distinctDates.last();
+        LocalDate earliest = distinctDates.first();
+        Set<DayOfWeek> restSet = safeRestWeekdays();
         int streak = 0;
         LocalDate cursor = latest;
-        while (distinctDates.contains(cursor)) {
-            streak++;
-            cursor = cursor.minusDays(1);
+        while (!cursor.isBefore(earliest)) {
+            if (distinctDates.contains(cursor)) {
+                streak++;
+                cursor = cursor.minusDays(1);
+                continue;
+            }
+            if (restSet.contains(cursor.getDayOfWeek())) {
+                cursor = cursor.minusDays(1);
+                continue;
+            }
+            break;
         }
 
         this.currentStreakDays = streak;
         this.lastStudyDate = latest;
         this.updatedAt = timestamp;
+    }
+
+    private boolean isRestDayBridge(LocalDate previousDate, LocalDate nextDate) {
+        Set<DayOfWeek> restSet = safeRestWeekdays();
+        if (restSet.isEmpty() || !nextDate.isAfter(previousDate.plusDays(1))) {
+            return false;
+        }
+        long skippedDays = ChronoUnit.DAYS.between(previousDate, nextDate) - 1;
+        if (skippedDays > restSet.size()) {
+            return false;
+        }
+        LocalDate cursor = previousDate.plusDays(1);
+        while (cursor.isBefore(nextDate)) {
+            if (!restSet.contains(cursor.getDayOfWeek())) {
+                return false;
+            }
+            cursor = cursor.plusDays(1);
+        }
+        return true;
+    }
+
+    private Set<DayOfWeek> safeRestWeekdays() {
+        return restWeekdays == null ? Set.of() : restWeekdays;
     }
 
     private static int validateWeeklyGoalMinutes(int minutes) {
@@ -330,6 +406,13 @@ public class User {
 
     public LocalDate getLastStudyDate() {
         return lastStudyDate;
+    }
+
+    public List<DayOfWeek> getRestWeekdays() {
+        if (restWeekdays == null || restWeekdays.isEmpty()) {
+            return List.of();
+        }
+        return List.copyOf(EnumSet.copyOf(restWeekdays));
     }
 
     public Instant getCreatedAt() {

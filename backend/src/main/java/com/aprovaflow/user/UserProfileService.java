@@ -27,7 +27,11 @@ public class UserProfileService {
         User user = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new UnauthorizedException("Sessão inválida ou expirada."));
 
-        user.updateProfile(request.name(), request.weeklyGoalMinutes(), clock.instant());
+        user.updateProfile(
+                request.name(),
+                request.weeklyGoalMinutes(),
+                request.restWeekdays(),
+                clock.instant());
         return UserProfileResponse.from(user);
     }
 }

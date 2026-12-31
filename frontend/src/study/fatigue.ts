@@ -14,17 +14,17 @@ export const FATIGUE_LEVEL_METADATA: Record<FatigueLevel, FatigueLevelMeta> = {
   },
   NORMAL: {
     label: "Estável",
-    badgeClass: "border-emerald-500/30 bg-emerald-500/15 text-emerald-700",
+    badgeClass: "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
     bannerClass: "border-emerald-500/30 bg-emerald-500/5",
   },
   ATTENTION: {
     label: "Atenção",
-    badgeClass: "border-amber-500/40 bg-amber-500/15 text-amber-800",
+    badgeClass: "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300",
     bannerClass: "border-amber-500/40 bg-amber-500/10",
   },
   HIGH_FATIGUE: {
     label: "Fadiga alta",
-    badgeClass: "border-red-500/40 bg-red-500/15 text-red-700",
+    badgeClass: "border-red-500/40 bg-red-500/15 text-red-700 dark:text-red-300",
     bannerClass: "border-red-500/40 bg-red-500/10",
   },
 };

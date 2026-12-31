@@ -17,7 +17,10 @@ import {
   YAxis,
 } from "recharts";
 import { Button } from "@/components/ui/button";
-import type { ChartStyleOption } from "@/dashboard/analyticsChartStyle";
+import {
+  SHARED_CHART_TOOLTIP_STYLE,
+  type ChartStyleOption,
+} from "@/dashboard/analyticsChartStyle";
 import { formatOneDecimalPtBr as formatOneDecimal } from "@/study/fatigue";
 
 export interface EvolutionRow {
@@ -55,15 +58,16 @@ function SingleMetricChart({
 }: SingleMetricChartProps) {
   const sharedAxisAndTooltip = (
     <>
-      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-      <XAxis dataKey="label" tick={{ fontSize: 12 }} interval={xAxisInterval} />
+      <CartesianGrid strokeDasharray="3 3" stroke="currentColor" strokeOpacity={0.16} vertical={false} />
+      <XAxis dataKey="label" tick={{ fontSize: 12, fill: "currentColor" }} interval={xAxisInterval} />
       <YAxis
         domain={yDomain}
-        tick={{ fontSize: 12 }}
+        tick={{ fontSize: 12, fill: "currentColor" }}
         width={42}
         tickFormatter={(value: number) => `${value}${unitSuffix}`}
       />
       <Tooltip
+        contentStyle={SHARED_CHART_TOOLTIP_STYLE}
         formatter={(value) => [
           `${formatOneDecimal(Number(value ?? 0))}${unitSuffix === "%" ? "%" : " h"}`,
           seriesName,
@@ -213,11 +217,11 @@ export function HoursEvolutionCard({
                 data={seriesData}
                 margin={{ top: 8, right: 12, left: 0, bottom: 4 }}
               >
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 12 }} interval={xAxisInterval} />
+                <CartesianGrid strokeDasharray="3 3" stroke="currentColor" strokeOpacity={0.16} vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 12, fill: "currentColor" }} interval={xAxisInterval} />
                 <YAxis
                   yAxisId="hours"
-                  tick={{ fontSize: 12 }}
+                  tick={{ fontSize: 12, fill: "currentColor" }}
                   width={42}
                   tickFormatter={(value: number) => `${value}h`}
                 />
@@ -225,11 +229,12 @@ export function HoursEvolutionCard({
                   yAxisId="accuracy"
                   orientation="right"
                   domain={[0, 100]}
-                  tick={{ fontSize: 12 }}
+                  tick={{ fontSize: 12, fill: "currentColor" }}
                   width={42}
                   tickFormatter={(value: number) => `${value}%`}
                 />
                 <Tooltip
+                  contentStyle={SHARED_CHART_TOOLTIP_STYLE}
                   formatter={(value, name) => {
                     const numeric = Number(value ?? 0);
                     if (String(name).toLowerCase().includes("acerto")) {
@@ -314,7 +319,7 @@ export function AccuracyEvolutionCard({
         </div>
 
         {latestAccuracyPoint && latestAccuracyPoint.accuracyRate !== null && (
-          <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+          <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
             Último registro: {latestAccuracyPoint.label} —{" "}
             {formatOneDecimal(latestAccuracyPoint.accuracyRate)}%
           </span>

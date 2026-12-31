@@ -1,7 +1,21 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp, FileText, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useOptionalToast } from "@/components/ui/ToastContext";
 import { extractApiErrorMessage } from "@/lib/api";
+import { readUserStorage, removeUserStorage, writeUserStorage } from "@/lib/persistedState";
 import { extractStudyPlanWithAi, importStudyPlanDraft } from "@/plans/studyPlansApi";
 import {
   SUBJECT_COLOR_PRESETS,
@@ -28,6 +42,7 @@ interface EditableSubjectDraft {
 }
 
 interface AiEditalExtractorPanelProps {
+  userId?: string | null;
   quota: AiQuotaSummary | null;
   hasExistingPlans: boolean;
   canStartExtraction: boolean;
@@ -37,6 +52,19 @@ interface AiEditalExtractorPanelProps {
   onClose: () => void;
   onError: (message: string | null) => void;
 }
+
+interface PersistedExtractorDraftState {
+  inputMode?: ExtractInputMode;
+  rawText?: string;
+  extractedDraft?: ExtractedStudyPlanDraft | null;
+  planName?: string;
+  planDescription?: string;
+  planExamDate?: string;
+  activatePlan?: boolean;
+  editableSubjects?: EditableSubjectDraft[];
+}
+
+const EDITAL_EXTRACTOR_NAMESPACE = "edital_extractor";
 
 let nextLocalSeq = 1;
 
@@ -60,6 +88,7 @@ function toEditableSubjects(draft: ExtractedStudyPlanDraft): EditableSubjectDraf
 }
 
 export function AiEditalExtractorPanel({
+  userId = null,
   quota,
   hasExistingPlans,
   canStartExtraction,
@@ -69,18 +98,70 @@ export function AiEditalExtractorPanel({
   onClose,
   onError,
 }: AiEditalExtractorPanelProps) {
-  const [inputMode, setInputMode] = useState<ExtractInputMode>("pdf");
+  const initialDraft = readUserStorage<PersistedExtractorDraftState>(
+    EDITAL_EXTRACTOR_NAMESPACE,
+    userId,
+  );
+  const [inputMode, setInputMode] = useState<ExtractInputMode>(() =>
+    initialDraft?.inputMode === "text" ? "text" : "pdf",
+  );
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [rawText, setRawText] = useState("");
+  const [rawText, setRawText] = useState(() =>
+    typeof initialDraft?.rawText === "string" ? initialDraft.rawText : "",
+  );
   const [extracting, setExtracting] = useState(false);
 
-  const [extractedDraft, setExtractedDraft] = useState<ExtractedStudyPlanDraft | null>(null);
-  const [planName, setPlanName] = useState("");
-  const [planDescription, setPlanDescription] = useState("");
-  const [planExamDate, setPlanExamDate] = useState("");
-  const [activatePlan, setActivatePlan] = useState(!hasExistingPlans);
-  const [editableSubjects, setEditableSubjects] = useState<EditableSubjectDraft[]>([]);
+  const [extractedDraft, setExtractedDraft] = useState<ExtractedStudyPlanDraft | null>(() =>
+    initialDraft?.extractedDraft ?? null,
+  );
+  const [planName, setPlanName] = useState(() =>
+    typeof initialDraft?.planName === "string" ? initialDraft.planName : "",
+  );
+  const [planDescription, setPlanDescription] = useState(() =>
+    typeof initialDraft?.planDescription === "string" ? initialDraft.planDescription : "",
+  );
+  const [planExamDate, setPlanExamDate] = useState(() =>
+    typeof initialDraft?.planExamDate === "string" ? initialDraft.planExamDate : "",
+  );
+  const [activatePlan, setActivatePlan] = useState(() =>
+    typeof initialDraft?.activatePlan === "boolean" ? initialDraft.activatePlan : !hasExistingPlans,
+  );
+  const [editableSubjects, setEditableSubjects] = useState<EditableSubjectDraft[]>(() =>
+    Array.isArray(initialDraft?.editableSubjects) ? initialDraft.editableSubjects : [],
+  );
+  const [collapsedSubjectIds, setCollapsedSubjectIds] = useState<Set<string>>(() => new Set());
   const [importing, setImporting] = useState(false);
+  const { showToast } = useOptionalToast();
+
+  useEffect(() => {
+    if (!userId) {
+      return;
+    }
+    if (!extractedDraft && !rawText.trim()) {
+      removeUserStorage(EDITAL_EXTRACTOR_NAMESPACE, userId);
+      return;
+    }
+    writeUserStorage(EDITAL_EXTRACTOR_NAMESPACE, userId, {
+      inputMode,
+      rawText,
+      extractedDraft,
+      planName,
+      planDescription,
+      planExamDate,
+      activatePlan,
+      editableSubjects,
+    } satisfies PersistedExtractorDraftState);
+  }, [
+    userId,
+    inputMode,
+    rawText,
+    extractedDraft,
+    planName,
+    planDescription,
+    planExamDate,
+    activatePlan,
+    editableSubjects,
+  ]);
 
   async function handleExtractSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -106,6 +187,11 @@ export function AiEditalExtractorPanel({
       setPlanExamDate(draft.suggestedExamDate ?? "");
       setActivatePlan(!hasExistingPlans);
       setEditableSubjects(toEditableSubjects(draft));
+      setCollapsedSubjectIds(new Set());
+      showToast({
+        title: "Rascunho extraído com sucesso",
+        description: `${draft.subjects.length} matéria(s) pronta(s) para revisão.`,
+      });
     } catch (err) {
       onError(
         extractApiErrorMessage(err, "Não foi possível extrair as matérias e tópicos do edital."),
@@ -193,6 +279,28 @@ export function AiEditalExtractorPanel({
     }));
   }
 
+  function toggleSubjectCollapsed(localId: string) {
+    setCollapsedSubjectIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(localId)) {
+        next.delete(localId);
+      } else {
+        next.add(localId);
+      }
+      return next;
+    });
+  }
+
+  function collapseAllSubjects() {
+    setCollapsedSubjectIds(new Set(editableSubjects.map((s) => s.localId)));
+  }
+
+  function expandAllSubjects() {
+    setCollapsedSubjectIds(new Set());
+  }
+
+  const totalDraftTopics = editableSubjects.reduce((sum, s) => sum + s.topics.length, 0);
+
   async function handleConfirmImport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     onError(null);
@@ -223,6 +331,7 @@ export function AiEditalExtractorPanel({
         activate: activatePlan,
         subjects: normalizedSubjects,
       });
+      removeUserStorage(EDITAL_EXTRACTOR_NAMESPACE, userId);
       await onImported(imported);
     } catch (err) {
       onError(extractApiErrorMessage(err, "Não foi possível salvar o edital revisado."));
@@ -256,7 +365,16 @@ export function AiEditalExtractorPanel({
           </p>
         </div>
 
-        <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={extracting || importing}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            removeUserStorage(EDITAL_EXTRACTOR_NAMESPACE, userId);
+            onClose();
+          }}
+          disabled={extracting || importing}
+        >
           <X className="size-4" aria-hidden="true" />
           Fechar
         </Button>
@@ -340,10 +458,21 @@ export function AiEditalExtractorPanel({
               type="submit"
               disabled={extracting || !canStartExtraction}
             >
-              <Sparkles className="size-4" aria-hidden="true" />
+              {extracting ? (
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Sparkles className="size-4" aria-hidden="true" />
+              )}
               {extracting ? "Analisando edital com IA..." : "Gerar rascunho com IA"}
             </Button>
           </div>
+
+          {extracting && (
+            <div className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden="true" />
+              <span>Lendo conteúdo e estruturando matérias, pesos e tópicos com IA...</span>
+            </div>
+          )}
         </form>
       ) : (
         <form
@@ -360,7 +489,10 @@ export function AiEditalExtractorPanel({
               size="sm"
               variant="ghost"
               disabled={importing}
-              onClick={() => setExtractedDraft(null)}
+              onClick={() => {
+                setExtractedDraft(null);
+                removeUserStorage(EDITAL_EXTRACTOR_NAMESPACE, userId);
+              }}
             >
               Nova extração
             </Button>
@@ -421,18 +553,40 @@ export function AiEditalExtractorPanel({
           </label>
 
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">
-                Matérias sugeridas ({editableSubjects.length})
+                Matérias sugeridas ({editableSubjects.length}) · {totalDraftTopics} tópicos
               </h3>
-              <Button type="button" size="sm" variant="outline" onClick={addEmptySubject} disabled={importing}>
-                <Plus className="size-3.5" aria-hidden="true" />
-                Adicionar matéria
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={importing}
+                  onClick={
+                    collapsedSubjectIds.size >= editableSubjects.length
+                      ? expandAllSubjects
+                      : collapseAllSubjects
+                  }
+                >
+                  {collapsedSubjectIds.size >= editableSubjects.length
+                    ? "Expandir todas"
+                    : "Recolher todas"}
+                </Button>
+                <Button type="button" size="sm" variant="outline" onClick={addEmptySubject} disabled={importing}>
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  Adicionar matéria
+                </Button>
+                <Button type="submit" size="sm" disabled={importing} aria-label="Salvar edital pelo topo">
+                  Salvar agora
+                </Button>
+              </div>
             </div>
 
             <div className="space-y-3">
-              {editableSubjects.map((subject, idx) => (
+              {editableSubjects.map((subject, idx) => {
+                const isCollapsed = collapsedSubjectIds.has(subject.localId);
+                return (
                 <div key={subject.localId} className="space-y-3 rounded-lg border border-border p-3.5">
                   <div className="flex flex-wrap items-end gap-3">
                     <div className="min-w-48 flex-1 space-y-1">
@@ -510,6 +664,24 @@ export function AiEditalExtractorPanel({
                         type="button"
                         size="sm"
                         variant="ghost"
+                        aria-label={
+                          isCollapsed
+                            ? `Expandir tópicos da matéria ${idx + 1}`
+                            : `Recolher tópicos da matéria ${idx + 1}`
+                        }
+                        aria-expanded={!isCollapsed}
+                        onClick={() => toggleSubjectCollapsed(subject.localId)}
+                      >
+                        {isCollapsed ? (
+                          <ChevronDown className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <ChevronUp className="size-3.5" aria-hidden="true" />
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
                         aria-label={`Subir matéria ${idx + 1}`}
                         disabled={idx === 0 || importing}
                         onClick={() => moveSubject(idx, -1)}
@@ -539,62 +711,69 @@ export function AiEditalExtractorPanel({
                     </div>
                   </div>
 
-                  <div className="space-y-2 border-t border-border/60 pt-2.5">
-                    <p className="text-xs font-medium text-muted-foreground">
-                      Tópicos ({subject.topics.length})
-                    </p>
-                    <ul className="space-y-1.5">
-                      {subject.topics.map((topic, tIdx) => (
-                        <li key={topic.localId} className="flex items-center gap-2">
-                          <input
-                            aria-label={`Tópico ${tIdx + 1} da matéria ${idx + 1}`}
-                            type="text"
-                            maxLength={300}
-                            value={topic.name}
-                            onChange={(e) => updateTopicAt(subject.localId, topic.localId, e.target.value)}
-                            className="flex h-8 flex-1 rounded-md border border-input bg-background px-2.5 py-1 text-xs"
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`Remover tópico ${tIdx + 1} da matéria ${idx + 1}`}
-                            onClick={() => removeTopicAt(subject.localId, topic.localId)}
-                          >
-                            <X className="size-3.5" aria-hidden="true" />
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
+                  {!isCollapsed ? (
+                    <div className="space-y-2 border-t border-border/60 pt-2.5">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        Tópicos ({subject.topics.length})
+                      </p>
+                      <ul className="space-y-1.5">
+                        {subject.topics.map((topic, tIdx) => (
+                          <li key={topic.localId} className="flex items-center gap-2">
+                            <input
+                              aria-label={`Tópico ${tIdx + 1} da matéria ${idx + 1}`}
+                              type="text"
+                              maxLength={300}
+                              value={topic.name}
+                              onChange={(e) => updateTopicAt(subject.localId, topic.localId, e.target.value)}
+                              className="flex h-8 flex-1 rounded-md border border-input bg-background px-2.5 py-1 text-xs"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Remover tópico ${tIdx + 1} da matéria ${idx + 1}`}
+                              onClick={() => removeTopicAt(subject.localId, topic.localId)}
+                            >
+                              <X className="size-3.5" aria-hidden="true" />
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
 
-                    <div className="flex items-center gap-2">
-                      <input
-                        aria-label={`Novo tópico para matéria ${idx + 1}`}
-                        type="text"
-                        maxLength={300}
-                        value={subject.newTopicInput}
-                        onKeyDown={(e) => handleTopicInputKeyDown(e, subject.localId)}
-                        onChange={(e) =>
-                          updateSubject(subject.localId, (item) => ({
-                            ...item,
-                            newTopicInput: e.target.value,
-                          }))
-                        }
-                        placeholder="Adicionar tópico..."
-                        className="flex h-8 flex-1 rounded-md border border-input bg-background px-2.5 py-1 text-xs"
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => addTopicToSubject(subject.localId)}
-                      >
-                        Adicionar tópico na matéria {idx + 1}
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        <input
+                          aria-label={`Novo tópico para matéria ${idx + 1}`}
+                          type="text"
+                          maxLength={300}
+                          value={subject.newTopicInput}
+                          onKeyDown={(e) => handleTopicInputKeyDown(e, subject.localId)}
+                          onChange={(e) =>
+                            updateSubject(subject.localId, (item) => ({
+                              ...item,
+                              newTopicInput: e.target.value,
+                            }))
+                          }
+                          placeholder="Adicionar tópico..."
+                          className="flex h-8 flex-1 rounded-md border border-input bg-background px-2.5 py-1 text-xs"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => addTopicToSubject(subject.localId)}
+                        >
+                          Adicionar tópico na matéria {idx + 1}
+                        </Button>
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <p className="border-t border-border/60 pt-2 text-xs text-muted-foreground">
+                      {subject.topics.length} tópicos recolhidos — clique na seta para expandir.
+                    </p>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

@@ -10,4 +10,5 @@ public record DashboardTodayResponse(
         long dueReviewsCount,
         int weeklyStudiedMinutes,
         int weeklyGoalMinutes,
-        int currentStreakDays) {}
+        int currentStreakDays,
+        ExamProjectionResponse examProjection) {}

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
+  CalendarPlus,
   CheckCircle2,
   Download,
   ExternalLink,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   RotateCcw,
@@ -16,6 +19,7 @@ import { getMyEntitlements } from "@/auth/entitlementsApi";
 import type { PlanEntitlements } from "@/auth/types";
 import { Button } from "@/components/ui/button";
 import { PageLoadingSkeleton } from "@/components/ui/PageLoadingSkeleton";
+import { useOptionalToast } from "@/components/ui/ToastContext";
 import { extractApiErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { listStudyPlans, listSubjects, listTopics } from "@/plans/studyPlansApi";
@@ -28,6 +32,8 @@ import { SessionHistoryPanel } from "@/study/SessionHistoryPanel";
 import { formatCountdownDisplay } from "@/study/pomodoro";
 import { validateQuestionMetrics } from "@/study/sessionFormHelpers";
 import { StudyTypeSelector } from "@/study/StudyTypeSelector";
+import { ManualSessionModal } from "@/study/ManualSessionModal";
+import { createTopicErrorNote } from "@/study/errorNotesApi";
 import { listStudySessions, recordStudySession } from "@/study/sessionsApi";
 import {
   FATIGUE_LEVEL_METADATA,
@@ -57,6 +63,7 @@ import {
 export function FocusTimerPage() {
   const [searchParams] = useSearchParams();
   const requestedTopicId = searchParams.get("topicId");
+  const requestedManualMode = searchParams.get("mode") === "manual";
   const searchParamsKey = searchParams.toString();
   const { updateStudyStreak } = useAuth();
 
@@ -97,13 +104,19 @@ export function FocusTimerPage() {
     startBreak,
     toggleBreakPause,
     skipBreakToReadyFocus,
+    zenMode,
+    toggleZenMode,
   } = useFocusTimer();
+  const { showToast } = useOptionalToast();
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [manualModalOpen, setManualModalOpen] = useState(false);
   const [finalFinishedAtMs, setFinalFinishedAtMs] = useState<number | null>(null);
   const [studyType, setStudyType] = useState<StudyType>("QUESTIONS");
   const [questionsAttemptedInput, setQuestionsAttemptedInput] = useState("0");
   const [questionsCorrectInput, setQuestionsCorrectInput] = useState("0");
+  const [errorNoteSummaryInput, setErrorNoteSummaryInput] = useState("");
+  const [errorNoteDetailsInput, setErrorNoteDetailsInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [lastRecorded, setLastRecorded] = useState<RecordedStudySessionResponse | null>(null);
@@ -114,6 +127,12 @@ export function FocusTimerPage() {
     subjects.find((subject) => subject.id === selectedSubjectId) ?? null;
   const isTimerActive =
     timerState.status !== "idle" || pomodoroState.phase !== "idle" || modalOpen;
+
+  useEffect(() => {
+    if (requestedManualMode && !loadingCatalog && selectedTopic && timerState.status === "idle") {
+      setManualModalOpen(true);
+    }
+  }, [requestedManualMode, loadingCatalog, selectedTopic, timerState.status]);
 
   // Aplica placar importado via query string da URL
   useEffect(() => {
@@ -407,6 +426,35 @@ export function FocusTimerPage() {
     setModalError(null);
   }
 
+  // Atalho de teclado: Espaço pausa ou retoma cronômetro ativo fora de inputs e modais
+  useEffect(() => {
+    function handleWindowKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.code !== "Space" && event.key !== " ") {
+        return;
+      }
+      if (modalOpen || timerState.status === "idle") {
+        return;
+      }
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A"].includes(target.tagName) ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (timerState.status === "running") {
+        pause();
+      } else if (timerState.status === "paused") {
+        resume();
+      }
+    }
+
+    window.addEventListener("keydown", handleWindowKeyDown);
+    return () => window.removeEventListener("keydown", handleWindowKeyDown);
+  }, [modalOpen, pause, resume, timerState.status]);
+
   function handleOpenFinishModal() {
     const now = Date.now();
     pause();
@@ -419,6 +467,8 @@ export function FocusTimerPage() {
     }
     setFinalFinishedAtMs(now);
     setModalError(null);
+    setErrorNoteSummaryInput("");
+    setErrorNoteDetailsInput("");
     if (importedScoreboard) {
       setStudyType("QUESTIONS");
       setQuestionsAttemptedInput(String(importedScoreboard.attempted));
@@ -473,8 +523,39 @@ export function FocusTimerPage() {
       setLastRecorded(response);
       setHistorySessions((previous) => [response.session, ...previous]);
       setImportedScoreboard(null);
+
+      const trimmedErrorSummary = errorNoteSummaryInput.trim();
+      let errorNoteBlockedMessage: string | null = null;
+      if (trimmedErrorSummary.length > 0) {
+        try {
+          await createTopicErrorNote(selectedTopic.id, {
+            summary: trimmedErrorSummary,
+            details: errorNoteDetailsInput.trim() || null,
+            questionUrl: selectedTopic.externalQuestionsUrl,
+          });
+        } catch (noteErr) {
+          errorNoteBlockedMessage = extractApiErrorMessage(
+            noteErr,
+            "Não foi possível salvar a anotação no Caderno de Erros.",
+          );
+        }
+      }
+
+      setErrorNoteSummaryInput("");
+      setErrorNoteDetailsInput("");
       handleDiscard();
       void loadHistory();
+      if (errorNoteBlockedMessage) {
+        showToast({
+          title: "Estudo salvo (erro não anotado)",
+          description: errorNoteBlockedMessage,
+        });
+      } else {
+        showToast({
+          title: "Estudo salvo no histórico",
+          description: `${selectedTopic.name} salvo com sucesso.`,
+        });
+      }
     } catch (err) {
       setModalError(extractApiErrorMessage(err, "Não foi possível registrar a sessão de estudo."));
     } finally {
@@ -625,10 +706,11 @@ export function FocusTimerPage() {
         </section>
       ) : (
         <div className="grid gap-6 lg:grid-cols-12">
-          <section
-            aria-label="Seleção de tópico para estudo"
-            className="space-y-4 rounded-xl border border-border p-5 lg:col-span-5"
-          >
+          {!zenMode && (
+            <section
+              aria-label="Seleção de tópico para estudo"
+              className="space-y-4 rounded-xl border border-border p-5 lg:col-span-5"
+            >
             <h2 className="text-base font-semibold">O que você vai estudar agora?</h2>
 
             <div className="space-y-1.5">
@@ -718,11 +800,31 @@ export function FocusTimerPage() {
               </div>
             )}
           </section>
+          )}
 
           <section
             aria-label="Cronômetro da sessão de estudo"
-            className="flex flex-col items-center justify-center space-y-6 rounded-xl border border-border p-8 text-center lg:col-span-7"
+            className={cn(
+              "flex flex-col items-center justify-center space-y-6 rounded-xl border border-border p-8 text-center",
+              zenMode ? "lg:col-span-12" : "lg:col-span-7",
+            )}
           >
+            <div className="flex w-full justify-end">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-pressed={zenMode}
+                onClick={toggleZenMode}
+              >
+                {zenMode ? (
+                  <Minimize2 className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="size-3.5" aria-hidden="true" />
+                )}
+                {zenMode ? "Sair do Modo Zen" : "Modo Zen"}
+              </Button>
+            </div>
             <PomodoroControlsPanel
               preferences={preferences}
               pomodoroState={pomodoroState}
@@ -837,6 +939,25 @@ export function FocusTimerPage() {
                 />
               )}
             </div>
+
+            {timerState.status === "idle" && !zenMode && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!selectedTopic}
+                onClick={() => setManualModalOpen(true)}
+              >
+                <CalendarPlus className="size-4" aria-hidden="true" />
+                Registrar estudo manual
+              </Button>
+            )}
+
+            {timerState.status !== "idle" && (
+              <p className="text-[11px] text-muted-foreground">
+                Atalho: pressione <kbd className="rounded border border-border px-1.5 py-0.5 font-mono">Espaço</kbd> para pausar ou retomar.
+              </p>
+            )}
           </section>
         </div>
       )}
@@ -850,6 +971,33 @@ export function FocusTimerPage() {
           onRetryLoad={() => void loadHistory()}
           onSessionUpdated={handleSessionUpdated}
           onSessionDeleted={handleSessionDeleted}
+        />
+      )}
+
+      {manualModalOpen && selectedTopic && (
+        <ManualSessionModal
+          open={manualModalOpen}
+          selectedTopic={selectedTopic}
+          selectedSubject={selectedSubject}
+          onClose={() => setManualModalOpen(false)}
+          onSaved={(response, errorNoteBlockedMessage) => {
+            updateStudyStreak(response.currentStreakDays, response.lastStudyDate);
+            setLastRecorded(response);
+            setHistorySessions((previous) => [response.session, ...previous]);
+            setManualModalOpen(false);
+            void loadHistory();
+            if (errorNoteBlockedMessage) {
+              showToast({
+                title: "Estudo salvo (erro não anotado)",
+                description: errorNoteBlockedMessage,
+              });
+            } else {
+              showToast({
+                title: "Estudo salvo no histórico",
+                description: `${selectedTopic.name} registrado manualmente.`,
+              });
+            }
+          }}
         />
       )}
 
@@ -913,6 +1061,37 @@ export function FocusTimerPage() {
                     value={questionsCorrectInput}
                     onChange={(e) => setQuestionsCorrectInput(e.target.value)}
                     className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-border/80 bg-muted/20 p-3">
+                <div className="space-y-1">
+                  <label htmlFor="session-error-summary" className="block text-xs font-medium">
+                    Anotar erro ou pegadinha (frente do flashcard, opcional)
+                  </label>
+                  <input
+                    id="session-error-summary"
+                    type="text"
+                    maxLength={600}
+                    placeholder="Pergunta / Frente (ex: Dolo eventual x culpa consciente)"
+                    value={errorNoteSummaryInput}
+                    onChange={(e) => setErrorNoteSummaryInput(e.target.value)}
+                    className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="session-error-details" className="block text-[11px] text-muted-foreground">
+                    Detalhes do erro e explicação (verso do flashcard, opcional)
+                  </label>
+                  <input
+                    id="session-error-details"
+                    type="text"
+                    maxLength={2000}
+                    placeholder="Resposta correta, artigo ou justificativa"
+                    value={errorNoteDetailsInput}
+                    onChange={(e) => setErrorNoteDetailsInput(e.target.value)}
+                    className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                   />
                 </div>
               </div>

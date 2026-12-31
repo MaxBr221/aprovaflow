@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { detectSupportedSource, extractScoreboardFromDocument } from "./parsers";
+import {
+  detectSupportedSource,
+  extractQuestionFromDocument,
+  extractScoreboardFromDocument,
+} from "./parsers";
 
 function parseHtml(html: string): Document {
   return new DOMParser().parseFromString(html, "text/html");
@@ -112,5 +116,53 @@ describe("parsers de placar (POS-04)", () => {
     expect(
       extractScoreboardFromDocument(parseHtml("<div>Acertos: 10 Erros: 2</div>"), "https://evil.test/"),
     ).toBeNull();
+  });
+
+  it("extrai enunciado, gabarito e comentário de questões no Tec Concursos e Qconcursos", () => {
+    const tecDoc = parseHtml(`
+      <main>
+        <div data-testid="tec-enunciado">
+          A revogação do ato administrativo discricionário ocorre por motivo de conveniência e oportunidade.
+        </div>
+        <div data-testid="tec-gabarito">Gabarito oficial: Certo</div>
+        <div data-testid="tec-comentario">
+          Conforme a Súmula 473 do STF, a Administração pode revogar atos válidos por mérito administrativo.
+        </div>
+      </main>
+    `);
+
+    expect(
+      extractQuestionFromDocument(tecDoc, "https://www.tecconcursos.com.br/s/Q888"),
+    ).toEqual({
+      source: "TEC_CONCURSOS",
+      sourceUrl: "https://www.tecconcursos.com.br/s/Q888",
+      summary:
+        "A revogação do ato administrativo discricionário ocorre por motivo de conveniência e oportunidade.",
+      answer: "Certo",
+      details:
+        "Conforme a Súmula 473 do STF, a Administração pode revogar atos válidos por mérito administrativo.",
+    });
+
+    const qcDoc = parseHtml(`
+      <article>
+        <div class="q-question-enunciation">
+          Qual o prazo decadencial para impetrar mandado de segurança?
+        </div>
+        <span class="q-answer-key">Letra C (120 dias)</span>
+        <div class="q-question-comment">Lei 12.016/2009, art. 23.</div>
+      </article>
+    `);
+
+    expect(
+      extractQuestionFromDocument(qcDoc, "https://www.qconcursos.com/questoes/12345"),
+    ).toEqual({
+      source: "QCONCURSOS",
+      sourceUrl: "https://www.qconcursos.com/questoes/12345",
+      summary: "Qual o prazo decadencial para impetrar mandado de segurança?",
+      answer: "Letra C (120 dias)",
+      details: "Lei 12.016/2009, art. 23.",
+    });
+
+    expect(extractQuestionFromDocument(tecDoc, "https://evil.test/q/1")).toBeNull();
   });
 });

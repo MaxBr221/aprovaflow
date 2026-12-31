@@ -1,4 +1,12 @@
-export type StudyPlanTemplateType = "POLICIAL" | "TRIBUNAIS" | "ADMINISTRATIVO";
+export type StudyPlanTemplateType =
+  | "POLICIAL"
+  | "TRIBUNAIS"
+  | "ADMINISTRATIVO"
+  | "INSS"
+  | "BANCOS"
+  | "FISCAL"
+  | "OAB"
+  | "ENEM";
 
 export interface StudyPlan {
   id: string;

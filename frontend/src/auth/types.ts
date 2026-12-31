@@ -1,5 +1,13 @@
 export type AuthProviderType = "LOCAL" | "GOOGLE";
 export type PlanType = "FREE" | "PRO";
+export type WeekdayKey =
+  | "MONDAY"
+  | "TUESDAY"
+  | "WEDNESDAY"
+  | "THURSDAY"
+  | "FRIDAY"
+  | "SATURDAY"
+  | "SUNDAY";
 
 export interface UserProfile {
   id: string;
@@ -11,6 +19,7 @@ export interface UserProfile {
   weeklyGoalMinutes: number;
   currentStreakDays: number;
   lastStudyDate: string | null;
+  restWeekdays?: WeekdayKey[];
   createdAt: string;
 }
 

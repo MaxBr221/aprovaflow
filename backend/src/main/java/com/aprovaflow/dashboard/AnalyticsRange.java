@@ -7,7 +7,9 @@ public enum AnalyticsRange {
     WEEK(7),
     MONTH(30),
     QUARTER(90),
-    YEAR(365);
+    YEAR(365),
+    ALL(0),
+    CUSTOM(0);
 
     private final int days;
 
@@ -27,7 +29,7 @@ public enum AnalyticsRange {
             return AnalyticsRange.valueOf(rawRange.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new BadRequestException(
-                    "Intervalo inválido. Valores aceitos: week, month, quarter, year.");
+                    "Intervalo inválido. Valores aceitos: week, month, quarter, year, all, custom.");
         }
     }
 }

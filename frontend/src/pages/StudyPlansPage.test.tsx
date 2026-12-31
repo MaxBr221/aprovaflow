@@ -64,6 +64,21 @@ function createMockPlansBackend(initial?: {
   const plans: MockPlan[] = [...(initial?.plans ?? [])];
   const subjects: MockSubject[] = [...(initial?.subjects ?? [])];
   const topics: MockTopic[] = [...(initial?.topics ?? [])];
+  const errorNotes: Array<{
+    id: string;
+    topicId: string;
+    topicName: string | null;
+    subjectId: string | null;
+    subjectName: string | null;
+    subjectColorHex: string | null;
+    summary: string;
+    details: string | null;
+    questionUrl: string | null;
+    resolved: boolean;
+    resolvedAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+  }> = [];
   const planType = initial?.planType ?? "PRO";
   const emailVerified = initial?.emailVerified ?? true;
   const aiConfigured = initial?.aiConfigured ?? true;
@@ -306,14 +321,19 @@ function createMockPlansBackend(initial?: {
     if (method === "POST" && templateMatch) {
       const type = templateMatch[1].toUpperCase();
       const planId = nextId("plan");
+      const planNamesByTemplate: Record<string, string> = {
+        POLICIAL: "Carreira Policial — Base Nacional",
+        TRIBUNAIS: "Tribunais — Técnico e Analista",
+        ADMINISTRATIVO: "Carreiras Administrativas — Base Geral",
+        INSS: "INSS — Técnico do Seguro Social",
+        BANCOS: "Carreiras Bancárias — BB e Caixa",
+        FISCAL: "Carreiras Fiscais — Auditor e Analista",
+        OAB: "Exame de Ordem — OAB 1ª Fase",
+        ENEM: "ENEM — Preparação Completa",
+      };
       const plan: MockPlan = {
         id: planId,
-        name:
-          type === "POLICIAL"
-            ? "Carreira Policial — Base Nacional"
-            : type === "TRIBUNAIS"
-              ? "Tribunais — Técnico e Analista"
-              : "Carreiras Administrativas — Base Geral",
+        name: planNamesByTemplate[type] ?? `Edital ${type}`,
         description: `Template ${type}`,
         examDate: null,
         active: plans.every((p) => !p.active),
@@ -597,8 +617,57 @@ function createMockPlansBackend(initial?: {
           .forEach((t, index) => {
             t.sortOrder = index;
           });
-        return reply(204, null);
+      return reply(204, null);
       }
+    }
+
+    const topicErrorNotesMatch = url.match(/^\/api\/v1\/topics\/([^/]+)\/error-notes$/);
+    if (topicErrorNotesMatch) {
+      const topicId = topicErrorNotesMatch[1];
+      if (method === "GET") {
+        return reply(200, errorNotes.filter((n) => n.topicId === topicId));
+      }
+      if (method === "POST") {
+        const payload = body as { summary: string; details?: string | null; questionUrl?: string | null };
+        const created = {
+          id: nextId("err"),
+          topicId,
+          topicName: null,
+          subjectId: null,
+          subjectName: null,
+          subjectColorHex: null,
+          summary: payload.summary,
+          details: payload.details ?? null,
+          questionUrl: payload.questionUrl ?? null,
+          resolved: false,
+          resolvedAt: null,
+          createdAt: nowIso(),
+          updatedAt: nowIso(),
+        };
+        errorNotes.unshift(created);
+        return reply(201, created);
+      }
+    }
+
+    if (method === "GET" && url === "/api/v1/error-notes") {
+      const maxNotes = planType === "PRO" ? null : 10;
+      return reply(200, {
+        items: errorNotes,
+        totalCount: errorNotes.length,
+        pendingCount: errorNotes.filter((n) => !n.resolved).length,
+        maxNotes,
+        canCreateMore: maxNotes === null || errorNotes.length < maxNotes,
+      });
+    }
+
+    const errorNoteItemMatch = url.match(/^\/api\/v1\/error-notes\/([^/]+)$/);
+    if (method === "DELETE" && errorNoteItemMatch) {
+      const noteId = errorNoteItemMatch[1];
+      const idx = errorNotes.findIndex((n) => n.id === noteId);
+      if (idx >= 0) {
+        errorNotes.splice(idx, 1);
+      }
+      return reply(204, null);
     }
 
     return reply(404, { detail: `Rota não mapeada: ${method} ${url}` });
@@ -1109,5 +1178,127 @@ describe("Tela Meus Editais e Ciclo (EDT-06)", () => {
       (r) => r.method === "POST" && r.url === "/api/v1/plans/ai-extract",
     );
     expect(extractReq?.body).toBeInstanceOf(FormData);
+
+    // Acordeão recolhível por matéria + "Recolher todas" / "Expandir todas"
+    fireEvent.click(within(reviewForm).getByRole("button", { name: /recolher todas/i }));
+    expect(
+      within(reviewForm).queryByLabelText(/novo tópico para matéria 1/i),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(reviewForm).getByRole("button", { name: /expandir todas/i }));
+    expect(
+      within(reviewForm).getByLabelText(/novo tópico para matéria 1/i),
+    ).toBeInTheDocument();
+
+    // Importa e valida barra de conclusão + link direto "Estudar" nos tópicos salvos
+    fireEvent.click(
+      within(reviewForm).getByRole("button", { name: /confirmar e salvar edital/i }),
+    );
+    expect(await screen.findByText(/0 de \d+ concluídos \(0%\)/i)).toBeInTheDocument();
+    const studyLinks = screen.getAllByRole("link", { name: /^estudar$/i });
+    expect(studyLinks.length).toBeGreaterThanOrEqual(1);
+    expect(studyLinks[0]).toHaveAttribute("href", expect.stringMatching(/^\/foco\?topicId=/));
+  }, 15000);
+
+  it("exibe os 8 templates prontos (incluindo INSS, Bancos, Fiscal, OAB e ENEM) e provisiona com 1 clique", async () => {
+    const backend = createMockPlansBackend({ planType: "PRO" });
+    renderEditaisPage();
+
+    const templatesRegion = await screen.findByRole("region", {
+      name: /templates de editais prontos/i,
+    });
+    for (const label of [
+      /template policial/i,
+      /template tribunais/i,
+      /template administrativo/i,
+      /template inss/i,
+      /template bancos/i,
+      /template fiscal/i,
+      /template oab/i,
+      /template enem/i,
+    ]) {
+      expect(within(templatesRegion).getByRole("button", { name: label })).toBeInTheDocument();
+    }
+
+    fireEvent.click(within(templatesRegion).getByRole("button", { name: /template inss/i }));
+
+    expect(
+      await screen.findByRole("heading", { name: /INSS — Técnico do Seguro Social/i }),
+    ).toBeInTheDocument();
+    expect(
+      backend.requests.some(
+        (r) => r.method === "POST" && r.url === "/api/v1/plans/templates/INSS",
+      ),
+    ).toBe(true);
+  }, 15000);
+
+  it("gerencia anotações do Caderno de Erros dentro de um tópico em /editais", async () => {
+    createMockPlansBackend({
+      planType: "PRO",
+      plans: [
+        {
+          id: "plan-adm",
+          name: "TRF Técnico",
+          description: null,
+          examDate: null,
+          active: true,
+          createdAt: "2026-12-26T12:00:00Z",
+          updatedAt: "2026-12-26T12:00:00Z",
+        },
+      ],
+      subjects: [
+        {
+          id: "sub-adm",
+          planId: "plan-adm",
+          name: "Direito Administrativo",
+          colorHex: "#0EA5E9",
+          weight: 3,
+          cycleOrder: 0,
+          createdAt: "2026-12-26T12:00:00Z",
+          updatedAt: "2026-12-26T12:00:00Z",
+        },
+      ],
+      topics: [
+        {
+          id: "top-atos",
+          subjectId: "sub-adm",
+          name: "Atos Administrativos",
+          externalQuestionsUrl: null,
+          completed: false,
+          sortOrder: 0,
+          createdAt: "2026-12-26T12:00:00Z",
+          updatedAt: "2026-12-26T12:00:00Z",
+        },
+      ],
+    });
+
+    renderEditaisPage();
+
+    expect(await screen.findByText("Direito Administrativo")).toBeInTheDocument();
+    expect(await screen.findByText("Atos Administrativos")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /caderno de erros: atos administrativos/i }),
+    );
+
+    const errorPanel = await screen.findByRole("region", {
+      name: /caderno de erros de atos administrativos/i,
+    });
+    fireEvent.change(within(errorPanel).getByLabelText(/resumo do erro/i), {
+      target: { value: "Presunção de legitimidade admite prova em contrário" },
+    });
+    fireEvent.click(within(errorPanel).getByRole("button", { name: /adicionar anotação/i }));
+
+    expect(
+      await within(errorPanel).findByText(/presunção de legitimidade admite prova em contrário/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(errorPanel).getByRole("button", { name: /excluir anotação/i }));
+
+    await waitFor(() => {
+      expect(
+        within(errorPanel).queryByText(/presunção de legitimidade admite prova em contrário/i),
+      ).not.toBeInTheDocument();
+    });
   }, 15000);
 });

@@ -1,4 +1,64 @@
-import type { ExtractedScoreboard, ScoreboardSource } from "./types";
+import type {
+  ExtractedQuestionDraft,
+  ExtractedScoreboard,
+  ScoreboardSource,
+} from "./types";
+
+interface QuestionSelectorProfile {
+  statementSelectors: readonly string[];
+  answerSelectors: readonly string[];
+  commentSelectors: readonly string[];
+}
+
+const QUESTION_SELECTOR_PROFILES: Record<ScoreboardSource, QuestionSelectorProfile> = {
+  TEC_CONCURSOS: {
+    statementSelectors: [
+      "[data-testid='tec-enunciado']",
+      ".questao-enunciado",
+      ".id-questao-enunciado",
+      ".tec-questao-enunciado",
+      "article.questao .enunciado",
+      "[class*='enunciado']",
+    ],
+    answerSelectors: [
+      "[data-testid='tec-gabarito']",
+      ".gabarito-oficial",
+      ".questao-gabarito",
+      "[class*='gabarito']",
+    ],
+    commentSelectors: [
+      "[data-testid='tec-comentario']",
+      ".comentario-professor",
+      "[class*='comentario']",
+    ],
+  },
+  QCONCURSOS: {
+    statementSelectors: [
+      "[data-testid='qc-enunciado']",
+      ".q-question-enunciation",
+      ".qc-question-enunciation",
+      ".q-question-body .q-question-text",
+      "[class*='enunciation']",
+    ],
+    answerSelectors: [
+      "[data-testid='qc-gabarito']",
+      ".q-answer-key",
+      ".q-question-correct",
+      ".qc-gabarito",
+      "[class*='gabarito']",
+    ],
+    commentSelectors: [
+      "[data-testid='qc-comentario']",
+      ".q-question-comment",
+      ".qc-comentario",
+      "[class*='comentario']",
+    ],
+  },
+};
+
+const MAX_QUESTION_SUMMARY_LENGTH = 580;
+const MAX_QUESTION_ANSWER_LENGTH = 480;
+const MAX_QUESTION_DETAILS_LENGTH = 1800;
 
 interface SelectorProfile {
   correctSelectors: readonly string[];
@@ -216,4 +276,71 @@ function matchMetricNumber(text: string, patterns: readonly RegExp[]): number | 
     }
   }
   return null;
+}
+
+export function extractQuestionFromDocument(
+  doc: Document,
+  pageUrl: string,
+): ExtractedQuestionDraft | null {
+  const source = detectSupportedSource(pageUrl);
+  if (!source) {
+    return null;
+  }
+  const safeUrl = sanitizePageUrl(pageUrl);
+  if (!safeUrl) {
+    return null;
+  }
+
+  const profile = QUESTION_SELECTOR_PROFILES[source];
+  const selectedText = normalizeWhitespace(doc.getSelection?.()?.toString() ?? "");
+  const domStatement = readFirstText(doc, profile.statementSelectors);
+  const rawSummary = domStatement ?? (selectedText.length >= 12 ? selectedText : null);
+  if (!rawSummary) {
+    return null;
+  }
+
+  const rawAnswer = readFirstText(doc, profile.answerSelectors);
+  const cleanedAnswer = rawAnswer ? cleanAnswerLabel(rawAnswer) : null;
+  const domComment = readFirstText(doc, profile.commentSelectors);
+  const rawDetails =
+    domComment ??
+    (domStatement && selectedText.length >= 12 && selectedText !== domStatement
+      ? selectedText
+      : null);
+
+  return {
+    source,
+    sourceUrl: safeUrl,
+    summary: clampText(rawSummary, MAX_QUESTION_SUMMARY_LENGTH),
+    answer: cleanedAnswer ? clampText(cleanedAnswer, MAX_QUESTION_ANSWER_LENGTH) : null,
+    details: rawDetails ? clampText(rawDetails, MAX_QUESTION_DETAILS_LENGTH) : null,
+  };
+}
+
+function readFirstText(doc: Document, selectors: readonly string[]): string | null {
+  for (const selector of selectors) {
+    const element = doc.querySelector(selector);
+    const normalized = normalizeWhitespace(element?.textContent ?? "");
+    if (normalized) {
+      return normalized;
+    }
+  }
+  return null;
+}
+
+function cleanAnswerLabel(raw: string): string {
+  return raw
+    .replace(/^(?:gabarito(?:\s+oficial)?|resposta\s+correta)\s*:?\s*/i, "")
+    .trim();
+}
+
+function normalizeWhitespace(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim();
+}
+
+function clampText(text: string, maxLength: number): string {
+  if (text.length <= maxLength) {
+    return text;
+  }
+  return `${text.slice(0, maxLength - 3).trim()}...`;
 }

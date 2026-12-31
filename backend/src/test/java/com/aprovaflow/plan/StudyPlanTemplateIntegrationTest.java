@@ -121,8 +121,15 @@ class StudyPlanTemplateIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.active").value(false));
 
+        for (String extraTemplate : List.of("INSS", "BANCOS", "FISCAL", "OAB", "ENEM")) {
+            mockMvc.perform(post("/api/v1/plans/templates/" + extraTemplate)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.active").value(false));
+        }
+
         assertThat(studyPlanRepository.findAllByUserIdOrderByActiveDescCreatedAtDescIdDesc(studentA.userId()))
-                .hasSize(3);
+                .hasSize(8);
 
         // 3. Isolamento: Bruno não enxerga nada de Ana
         mockMvc.perform(get("/api/v1/plans/" + policialId)

@@ -147,7 +147,12 @@ class DashboardTodayIntegrationTest {
                 .andExpect(jsonPath("$.nextTopic.topicId").value(top2.toString()))
                 .andExpect(jsonPath("$.nextTopic.subjectName").value("Direito Penal"))
                 .andExpect(jsonPath("$.nextTopic.externalQuestionsUrl")
-                        .value("https://www.qconcursos.com/q/2"));
+                        .value("https://www.qconcursos.com/q/2"))
+                .andExpect(jsonPath("$.examProjection.totalTopicsCount").value(3))
+                .andExpect(jsonPath("$.examProjection.completedTopicsCount").value(1))
+                .andExpect(jsonPath("$.examProjection.pendingTopicsCount").value(2))
+                .andExpect(jsonPath("$.examProjection.completionPercentage").value(33))
+                .andExpect(jsonPath("$.examProjection.paceStatus").value("NO_EXAM_DATE"));
 
         // 4. Isolamento: Bruno sem edital ativo recebe métricas zeradas e não vê nada de Ana
         mockMvc.perform(get("/api/v1/dashboard/today")

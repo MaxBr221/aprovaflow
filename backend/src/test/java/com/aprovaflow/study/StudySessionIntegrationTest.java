@@ -17,6 +17,7 @@ import com.aprovaflow.user.User;
 import com.aprovaflow.user.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -501,6 +502,96 @@ class StudySessionIntegrationTest {
                 .andExpect(jsonPath("$.counts.critical").value(0))
                 .andExpect(jsonPath("$.counts.attention").value(0))
                 .andExpect(jsonPath("$.counts.mastered").value(0));
+    }
+
+    @Test
+    void preservesStreakAcrossConfiguredRestWeekdaysUpToTwoAndResetsWhenSkippedDayIsNotRest()
+            throws Exception {
+        Session student = registerAndLogin("Lucas", "lucas-folga@example.com", "SenhaLucas!2026");
+        UUID planId = createPlan(student.accessToken(), "TRTs");
+        UUID subjectId = createSubject(student.accessToken(), planId, "Trabalho", "#0EA5E9", 3);
+        UUID topicId = createTopic(student.accessToken(), subjectId, "Jornada");
+
+        // Mais de 2 dias de folga -> Bean Validation 400
+        mockMvc.perform(patch("/api/v1/users/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"restWeekdays\":[\"FRIDAY\",\"SATURDAY\",\"SUNDAY\"]}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(patch("/api/v1/users/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"restWeekdays\":[\"SUNDAY\",\"SATURDAY\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.restWeekdays.length()").value(2))
+                .andExpect(jsonPath("$.restWeekdays[0]").value("SATURDAY"))
+                .andExpect(jsonPath("$.restWeekdays[1]").value("SUNDAY"));
+
+        // Sexta 2026-12-25 -> streak 1
+        mockMvc.perform(post("/api/v1/sessions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "topicId": "%s",
+                                  "studyType": "THEORY",
+                                  "durationSeconds": 1800,
+                                  "questionsAttempted": 0,
+                                  "questionsCorrect": 0,
+                                  "startedAt": "2026-12-25T10:00:00Z",
+                                  "finishedAt": "2026-12-25T10:30:00Z"
+                                }
+                                """.formatted(topicId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.currentStreakDays").value(1));
+
+        // Pula sábado e domingo (2 folgas planejadas) e estuda na segunda 2026-12-28 -> ofensiva sobe para 2
+        mockMvc.perform(post("/api/v1/sessions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "topicId": "%s",
+                                  "studyType": "THEORY",
+                                  "durationSeconds": 1800,
+                                  "questionsAttempted": 0,
+                                  "questionsCorrect": 0,
+                                  "startedAt": "2026-12-28T10:00:00Z",
+                                  "finishedAt": "2026-12-28T10:30:00Z"
+                                }
+                                """.formatted(topicId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.currentStreakDays").value(2));
+
+        // Pula terça (não é folga) até quarta 2026-12-30 -> ofensiva reinicia para 1
+        mockMvc.perform(post("/api/v1/sessions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "topicId": "%s",
+                                  "studyType": "THEORY",
+                                  "durationSeconds": 1800,
+                                  "questionsAttempted": 0,
+                                  "questionsCorrect": 0,
+                                  "startedAt": "2026-12-30T10:00:00Z",
+                                  "finishedAt": "2026-12-30T10:30:00Z"
+                                }
+                                """.formatted(topicId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.currentStreakDays").value(1));
+
+        // Remover folgas volta restWeekdays para lista vazia
+        mockMvc.perform(patch("/api/v1/users/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"restWeekdays\":[]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.restWeekdays.length()").value(0));
+
+        User persisted = userRepository.findById(student.userId()).orElseThrow();
+        assertThat(persisted.getRestWeekdays()).isEmpty();
     }
 
     private UUID createPlan(String accessToken, String name) throws Exception {

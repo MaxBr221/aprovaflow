@@ -35,6 +35,7 @@ export interface AuthContextValue {
   register: (name: string, email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   updateStudyStreak: (currentStreakDays: number, lastStudyDate: string | null) => void;
+  updateUserProfileState?: (profile: UserProfile) => void;
   markEmailVerified: () => void;
   logout: () => void;
 }
@@ -209,6 +210,10 @@ export function AuthProvider({
     );
   }, []);
 
+  const updateUserProfileState = useCallback((profile: UserProfile) => {
+    setUser(profile);
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
@@ -217,6 +222,7 @@ export function AuthProvider({
       register,
       signInWithGoogle,
       updateStudyStreak,
+      updateUserProfileState,
       markEmailVerified,
       logout: resetSession,
     }),
@@ -228,6 +234,7 @@ export function AuthProvider({
       signInWithGoogle,
       status,
       updateStudyStreak,
+      updateUserProfileState,
       user,
     ],
   );

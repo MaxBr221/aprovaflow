@@ -18,4 +18,9 @@ public record AnalyticsResponse(
         List<EvolutionPointResponse> weeklyEvolution,
         List<EvolutionPointResponse> monthlyEvolution,
         List<SubjectAccuracyResponse> subjectAccuracy,
-        FatigueThermometerResponse fatigueThermometer) {}
+        List<SubjectStudyDistributionResponse> hoursBySubject,
+        List<StudyTypeDistributionResponse> hoursByStudyType,
+        List<DurationHistogramBinResponse> durationHistogram,
+        FatigueThermometerResponse fatigueThermometer,
+        List<TimelineBucketResponse> stackedTimeline,
+        List<TopicStudyDistributionResponse> hoursByTopic) {}

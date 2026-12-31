@@ -140,6 +140,7 @@ class AiGatewayAndQuotaServiceTest {
                 "2026-05-20",
                 "gemini-3.5-flash-lite",
                 "gemini-3.8-flash",
+                "",
                 Duration.ofSeconds(45),
                 Duration.ofSeconds(20),
                 1,

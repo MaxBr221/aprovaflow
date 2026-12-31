@@ -1,19 +1,44 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CalendarClock, CheckCircle2, ExternalLink, Play, Plus, RefreshCw, Sparkles } from "lucide-react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  BookMarked,
+  CalendarClock,
+  CheckCircle2,
+  ExternalLink,
+  Layers,
+  Play,
+  Plus,
+  RefreshCw,
+  Sparkles,
+} from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { generateCriticalTopicSummary } from "@/ai/aiApi";
 import { getAiAnalysisBlockState } from "@/ai/aiQuotaHelpers";
 import type { CriticalTopicSummary } from "@/ai/types";
 import { useAiQuota } from "@/ai/useAiQuota";
+import { useAuth } from "@/auth/AuthContext";
 import { useProCheckout } from "@/auth/useProCheckout";
 import { AiAnalysisQuotaBar } from "@/components/ai/AiAnalysisQuotaBar";
 import { CriticalTopicChecklistCard } from "@/components/study/CriticalTopicChecklistCard";
+import { ErrorNotesFlashcardsModal } from "@/components/study/ErrorNotesFlashcardsModal";
+import { MiniSimuladoAiModal } from "@/components/study/MiniSimuladoAiModal";
+import {
+  TopicErrorNotesPanel,
+  type ErrorNoteQuotaInfo,
+} from "@/components/study/TopicErrorNotesPanel";
 import { Button } from "@/components/ui/button";
 import { PageLoadingSkeleton } from "@/components/ui/PageLoadingSkeleton";
 import { extractApiErrorMessage } from "@/lib/api";
+import { readUserStorage, writeUserStorage } from "@/lib/persistedState";
 import { cn } from "@/lib/utils";
 import { listStudyPlans, listSubjects, listTopics } from "@/plans/studyPlansApi";
 import { isSafeExternalUrl, type StudyPlan, type Subject, type Topic } from "@/plans/types";
+import { listErrorNotesOverview, type TopicErrorNote } from "@/study/errorNotesApi";
+import {
+  parseImportedFlashcardFromSearch,
+  parseImportedFlashcardMessage,
+  type ImportedFlashcardDraft,
+} from "@/study/flashcardImport";
+import { IMPORTED_SOURCE_LABELS } from "@/study/scoreboardImport";
 import { listReviews, scheduleManualReview } from "@/study/reviewsApi";
 import type { ReviewItem, ReviewStatus, ReviewsResponse } from "@/study/types";
 
@@ -30,7 +55,7 @@ const SEMAPHORE_TABS: ReadonlyArray<{
     label: "Crítico",
     countKey: "critical",
     dotClass: "bg-red-500",
-    activeTabClass: "border-red-500 bg-red-500/10 text-red-700",
+    activeTabClass: "border-red-500 bg-red-500/10 text-red-700 dark:text-red-300",
     emptyText: "Nenhum tópico em estado Crítico neste filtro.",
   },
   {
@@ -38,7 +63,7 @@ const SEMAPHORE_TABS: ReadonlyArray<{
     label: "Atenção",
     countKey: "attention",
     dotClass: "bg-amber-500",
-    activeTabClass: "border-amber-500 bg-amber-500/10 text-amber-800",
+    activeTabClass: "border-amber-500 bg-amber-500/10 text-amber-800 dark:text-amber-300",
     emptyText: "Nenhum tópico em estado Atenção neste filtro.",
   },
   {
@@ -46,7 +71,7 @@ const SEMAPHORE_TABS: ReadonlyArray<{
     label: "Dominado",
     countKey: "mastered",
     dotClass: "bg-emerald-500",
-    activeTabClass: "border-emerald-500 bg-emerald-500/10 text-emerald-700",
+    activeTabClass: "border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
     emptyText: "Nenhum tópico em estado Dominado neste filtro.",
   },
 ];
@@ -66,15 +91,47 @@ function formatAccuracyRate(accuracyRate: number | null): string {
   return `${accuracyRate.toFixed(1).replace(".", ",")}%`;
 }
 
+function isValidReviewStatus(value: unknown): value is ReviewStatus {
+  return value === "CRITICAL" || value === "ATTENTION" || value === "MASTERED";
+}
+
+interface PersistedReviewsUiState {
+  activeStatus?: ReviewStatus;
+  hasExplicitTab?: boolean;
+  dueTodayOnly?: boolean;
+  criticalSummaries?: Record<string, CriticalTopicSummary>;
+  openErrorNotesTopicId?: string | null;
+}
+
+const REVIEWS_UI_NAMESPACE = "reviews";
+
 export function SmartReviewsPage() {
-  const [activeStatus, setActiveStatus] = useState<ReviewStatus>("CRITICAL");
-  const [dueTodayOnly, setDueTodayOnly] = useState(false);
+  const { user } = useAuth();
+  const initialPersisted = useMemo(
+    () => readUserStorage<PersistedReviewsUiState>(REVIEWS_UI_NAMESPACE, user?.id),
+    // Hidrata inicialmente a partir do cache do usuário autenticado na montagem da página.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user?.id],
+  );
+  const [activeStatus, setActiveStatus] = useState<ReviewStatus>(() =>
+    initialPersisted?.hasExplicitTab && isValidReviewStatus(initialPersisted.activeStatus)
+      ? initialPersisted.activeStatus
+      : "CRITICAL",
+  );
+  const [hasExplicitTab, setHasExplicitTab] = useState<boolean>(
+    () => Boolean(initialPersisted?.hasExplicitTab && isValidReviewStatus(initialPersisted.activeStatus)),
+  );
+  const [dueTodayOnly, setDueTodayOnly] = useState<boolean>(
+    () => Boolean(initialPersisted?.dueTodayOnly),
+  );
   const [data, setData] = useState<ReviewsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
-  const userPickedTabRef = useRef(false);
+  const userPickedTabRef = useRef(
+    Boolean(initialPersisted?.hasExplicitTab && isValidReviewStatus(initialPersisted.activeStatus)),
+  );
 
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
@@ -92,10 +149,41 @@ export function SmartReviewsPage() {
   const { quota: aiQuota, quotaLoadFailed: aiQuotaLoadFailed, refreshAiQuota } = useAiQuota();
   const [criticalSummaries, setCriticalSummaries] = useState<
     Record<string, CriticalTopicSummary>
-  >({});
+  >(() =>
+    initialPersisted?.criticalSummaries &&
+    typeof initialPersisted.criticalSummaries === "object"
+      ? initialPersisted.criticalSummaries
+      : {},
+  );
   const [generatingTopicId, setGeneratingTopicId] = useState<string | null>(null);
   const [aiErrorMessage, setAiErrorMessage] = useState<string | null>(null);
+  const [errorNotesByTopic, setErrorNotesByTopic] = useState<Record<string, TopicErrorNote[]>>({});
+  const [errorNoteQuota, setErrorNoteQuota] = useState<ErrorNoteQuotaInfo | null>(null);
+  const [openErrorNotesTopicId, setOpenErrorNotesTopicId] = useState<string | null>(() =>
+    typeof initialPersisted?.openErrorNotesTopicId === "string"
+      ? initialPersisted.openErrorNotesTopicId
+      : null,
+  );
+  const [flashcardsOpen, setFlashcardsOpen] = useState(false);
+  const [importedFlashcardDraft, setImportedFlashcardDraft] =
+    useState<ImportedFlashcardDraft | null>(null);
+  const [miniSimuladoOpen, setMiniSimuladoOpen] = useState(false);
   const { startingCheckout, startCheckout } = useProCheckout(setErrorMessage);
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!user?.id) {
+      return;
+    }
+    writeUserStorage(REVIEWS_UI_NAMESPACE, user.id, {
+      activeStatus,
+      hasExplicitTab,
+      dueTodayOnly,
+      criticalSummaries,
+      openErrorNotesTopicId,
+    } satisfies PersistedReviewsUiState);
+  }, [user?.id, activeStatus, hasExplicitTab, dueTodayOnly, criticalSummaries, openErrorNotesTopicId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -104,14 +192,32 @@ export function SmartReviewsPage() {
       try {
         setLoading(true);
         setErrorMessage(null);
-        const response = await listReviews({ dueToday: dueTodayOnly }, controller.signal);
+        const [reviewsResponse, notesOverviewResult] = await Promise.all([
+          listReviews({ dueToday: dueTodayOnly }, controller.signal),
+          listErrorNotesOverview(undefined, controller.signal).catch(() => null),
+        ]);
         if (!controller.signal.aborted) {
-          setData(response);
+          setData(reviewsResponse);
+          if (notesOverviewResult) {
+            const groupedNotes: Record<string, TopicErrorNote[]> = {};
+            for (const note of notesOverviewResult.items) {
+              if (!groupedNotes[note.topicId]) {
+                groupedNotes[note.topicId] = [];
+              }
+              groupedNotes[note.topicId].push(note);
+            }
+            setErrorNotesByTopic(groupedNotes);
+            setErrorNoteQuota({
+              totalCount: notesOverviewResult.totalCount,
+              maxNotes: notesOverviewResult.maxNotes,
+              canCreateMore: notesOverviewResult.canCreateMore,
+            });
+          }
           if (!userPickedTabRef.current) {
             const firstNonEmpty = SEMAPHORE_TABS.find(
-              (tab) => response.counts[tab.countKey] > 0,
+              (tab) => reviewsResponse.counts[tab.countKey] > 0,
             );
-            if (firstNonEmpty && response.counts.critical === 0) {
+            if (firstNonEmpty && reviewsResponse.counts.critical === 0) {
               setActiveStatus(firstNonEmpty.status);
             }
           }
@@ -133,11 +239,38 @@ export function SmartReviewsPage() {
     return () => controller.abort();
   }, [dueTodayOnly, reloadNonce]);
 
-  async function openScheduleForm() {
-    setScheduleOpen(true);
-    setScheduleError(null);
-    setSuccessMessage(null);
+  useEffect(() => {
+    const parsed = parseImportedFlashcardFromSearch(location.search);
+    if (!parsed) {
+      return;
+    }
+    setImportedFlashcardDraft(parsed);
+    setFlashcardsOpen(true);
+    void ensureTopicCatalogLoaded();
+    navigate(location.pathname, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.search, location.pathname, navigate]);
 
+  useEffect(() => {
+    function handleWindowMessage(event: MessageEvent) {
+      if (event.source !== window || event.origin !== window.location.origin) {
+        return;
+      }
+      const parsed = parseImportedFlashcardMessage(event.data);
+      if (!parsed) {
+        return;
+      }
+      setImportedFlashcardDraft(parsed);
+      setFlashcardsOpen(true);
+      void ensureTopicCatalogLoaded();
+    }
+
+    window.addEventListener("message", handleWindowMessage);
+    return () => window.removeEventListener("message", handleWindowMessage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function ensureTopicCatalogLoaded() {
     if (plans.length > 0) {
       return;
     }
@@ -179,6 +312,13 @@ export function SmartReviewsPage() {
     } finally {
       setLoadingCatalog(false);
     }
+  }
+
+  async function openScheduleForm() {
+    setScheduleOpen(true);
+    setScheduleError(null);
+    setSuccessMessage(null);
+    await ensureTopicCatalogLoaded();
   }
 
   async function handlePlanChange(planId: string) {
@@ -242,6 +382,7 @@ export function SmartReviewsPage() {
         status: manualStatus,
       });
       userPickedTabRef.current = true;
+      setHasExplicitTab(true);
       setActiveStatus(saved.status);
       setScheduleOpen(false);
       setSuccessMessage("Revisão agendada com sucesso!");
@@ -259,6 +400,37 @@ export function SmartReviewsPage() {
     SEMAPHORE_TABS.find((tab) => tab.status === activeStatus) ?? SEMAPHORE_TABS[0];
   const activeItems: ReviewItem[] = data ? data.grouped[activeStatus] ?? [] : [];
   const analysisBlockState = getAiAnalysisBlockState(aiQuota, null, aiQuotaLoadFailed);
+  const isProUser = user?.planType === "PRO" || errorNoteQuota?.maxNotes === null;
+
+  const modalInitialDraft = useMemo(
+    () =>
+      importedFlashcardDraft
+        ? {
+            summary: importedFlashcardDraft.summary,
+            answer: importedFlashcardDraft.answer,
+            details: importedFlashcardDraft.details,
+            questionUrl: importedFlashcardDraft.sourceUrl,
+            sourceLabel: IMPORTED_SOURCE_LABELS[importedFlashcardDraft.source],
+          }
+        : null,
+    [importedFlashcardDraft],
+  );
+
+  function handleErrorNoteCreated(createdNote: TopicErrorNote) {
+    setErrorNotesByTopic((prev) => ({
+      ...prev,
+      [createdNote.topicId]: [createdNote, ...(prev[createdNote.topicId] ?? [])],
+    }));
+    setErrorNoteQuota((prev) =>
+      prev
+        ? {
+            ...prev,
+            totalCount: prev.totalCount + 1,
+            canCreateMore: prev.maxNotes === null || prev.totalCount + 1 < prev.maxNotes,
+          }
+        : prev,
+    );
+  }
 
   async function handleGenerateCriticalChecklist(topicId: string) {
     if (!analysisBlockState.canGenerate || generatingTopicId !== null || criticalSummaries[topicId]) {
@@ -303,6 +475,30 @@ export function SmartReviewsPage() {
             />
             Somente para hoje / vencidas
           </label>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setFlashcardsOpen(true)}
+          >
+            <Layers className="size-4" aria-hidden="true" />
+            Treinar em Flashcards (
+            {
+              Object.values(errorNotesByTopic)
+                .flat()
+                .filter((note) => !note.resolved && note.dueToday !== false).length
+            }
+            )
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setMiniSimuladoOpen(true)}
+          >
+            <Sparkles className="size-4 text-primary" aria-hidden="true" />
+            Mini-simulado IA
+          </Button>
           <Button
             type="button"
             size="sm"
@@ -512,6 +708,7 @@ export function SmartReviewsPage() {
                   aria-controls={`review-panel-${tab.status}`}
                   onClick={() => {
                     userPickedTabRef.current = true;
+                    setHasExplicitTab(true);
                     setActiveStatus(tab.status);
                   }}
                   className={cn(
@@ -575,6 +772,9 @@ export function SmartReviewsPage() {
                   {activeItems.map((item) => {
                     const topicSummary = criticalSummaries[item.topicId];
                     const isCritical = item.status === "CRITICAL";
+                    const topicNotes = errorNotesByTopic[item.topicId] ?? [];
+                    const pendingNotesCount = topicNotes.filter((n) => !n.resolved).length;
+                    const errorPanelOpen = openErrorNotesTopicId === item.topicId;
 
                     return (
                       <li
@@ -600,7 +800,7 @@ export function SmartReviewsPage() {
                                 </span>
                               )}
                               {!item.overdue && item.dueToday && (
-                                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-800">
+                                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-800 dark:text-amber-300">
                                   Para hoje
                                 </span>
                               )}
@@ -654,6 +854,21 @@ export function SmartReviewsPage() {
                                     : "Gerar checklist rápido"}
                               </Button>
                             )}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={errorPanelOpen ? "secondary" : "outline"}
+                              onClick={() =>
+                                setOpenErrorNotesTopicId((prev) =>
+                                  prev === item.topicId ? null : item.topicId,
+                                )
+                              }
+                            >
+                              <BookMarked className="size-3.5" aria-hidden="true" />
+                              {pendingNotesCount > 0
+                                ? `Caderno de erros (${pendingNotesCount})`
+                                : "Caderno de erros"}
+                            </Button>
                             {isSafeExternalUrl(item.externalQuestionsUrl) && (
                               <Button asChild size="sm" variant="outline">
                                 <a
@@ -678,6 +893,37 @@ export function SmartReviewsPage() {
                         {isCritical && topicSummary && (
                           <CriticalTopicChecklistCard summary={topicSummary} />
                         )}
+
+                        {errorPanelOpen && (
+                          <TopicErrorNotesPanel
+                            topicId={item.topicId}
+                            topicName={item.topicName}
+                            isPro={
+                              user?.planType === "PRO" || errorNoteQuota?.maxNotes === null
+                            }
+                            initialNotes={topicNotes}
+                            initialQuota={errorNoteQuota}
+                            onNotesChanged={(topicId, nextNotes, deltaTotal = 0) => {
+                              setErrorNotesByTopic((prev) => ({
+                                ...prev,
+                                [topicId]: nextNotes,
+                              }));
+                              if (deltaTotal !== 0) {
+                                setErrorNoteQuota((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        totalCount: Math.max(0, prev.totalCount + deltaTotal),
+                                        canCreateMore:
+                                          prev.maxNotes === null ||
+                                          Math.max(0, prev.totalCount + deltaTotal) < prev.maxNotes,
+                                      }
+                                    : prev,
+                                );
+                              }
+                            }}
+                          />
+                        )}
                       </li>
                     );
                   })}
@@ -687,6 +933,82 @@ export function SmartReviewsPage() {
           </section>
         </div>
       )}
+
+      <ErrorNotesFlashcardsModal
+        open={flashcardsOpen}
+        isPro={isProUser}
+        notes={Object.values(errorNotesByTopic).flat()}
+        topicOptions={(() => {
+          const map = new Map<string, { topicId: string; topicName: string; subjectName?: string | null }>();
+          for (const item of data?.items ?? []) {
+            map.set(item.topicId, {
+              topicId: item.topicId,
+              topicName: item.topicName,
+              subjectName: item.subjectName,
+            });
+          }
+          for (const topic of topics) {
+            if (!map.has(topic.id)) {
+              const subj = subjects.find((s) => s.id === topic.subjectId);
+              map.set(topic.id, {
+                topicId: topic.id,
+                topicName: topic.name,
+                subjectName: subj?.name ?? null,
+              });
+            }
+          }
+          return Array.from(map.values());
+        })()}
+        aiQuota={aiQuota}
+        aiQuotaLoadFailed={aiQuotaLoadFailed}
+        startingCheckout={startingCheckout}
+        initialDraft={modalInitialDraft}
+        onInitialDraftConsumed={() => setImportedFlashcardDraft(null)}
+        onUpgradeToPro={() => void startCheckout()}
+        onQuotaUpdated={refreshAiQuota}
+        onEnsureTopicsLoaded={ensureTopicCatalogLoaded}
+        onClose={() => {
+          setFlashcardsOpen(false);
+          setImportedFlashcardDraft(null);
+        }}
+        onNoteUpdated={(updatedNote) => {
+          setErrorNotesByTopic((prev) => ({
+            ...prev,
+            [updatedNote.topicId]: (prev[updatedNote.topicId] ?? []).map((item) =>
+              item.id === updatedNote.id ? updatedNote : item,
+            ),
+          }));
+        }}
+        onNoteCreated={handleErrorNoteCreated}
+      />
+
+      <MiniSimuladoAiModal
+        open={miniSimuladoOpen}
+        userId={user?.id ?? null}
+        isPro={isProUser}
+        subjectOptions={(() => {
+          const map = new Map<string, string>();
+          for (const item of data?.items ?? []) {
+            if (item.subjectId && item.subjectName) {
+              map.set(item.subjectId, item.subjectName);
+            }
+          }
+          for (const s of subjects) {
+            map.set(s.id, s.name);
+          }
+          return Array.from(map.entries()).map(([subjectId, subjectName]) => ({
+            subjectId,
+            subjectName,
+          }));
+        })()}
+        aiQuota={aiQuota}
+        aiQuotaLoadFailed={aiQuotaLoadFailed}
+        startingCheckout={startingCheckout}
+        onUpgradeToPro={() => void startCheckout()}
+        onQuotaUpdated={refreshAiQuota}
+        onClose={() => setMiniSimuladoOpen(false)}
+        onNoteCreated={handleErrorNoteCreated}
+      />
     </div>
   );
 }

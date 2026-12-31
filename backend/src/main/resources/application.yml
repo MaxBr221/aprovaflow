@@ -98,8 +98,9 @@ aprovaflow:
     api-revision: ${AI_API_REVISION:2026-05-20}
     free-model: ${AI_FREE_MODEL:gemini-3.5-flash-lite}
     pro-model: ${AI_PRO_MODEL:gemini-3.8-flash}
-    timeout: ${AI_TIMEOUT:30s}
-    pending-reservation-ttl: ${AI_PENDING_RESERVATION_TTL:2m}
+    fallback-model: ${AI_FALLBACK_MODEL:gemini-3.5-flash-lite}
+    timeout: ${AI_TIMEOUT:60s}
+    pending-reservation-ttl: ${AI_PENDING_RESERVATION_TTL:3m}
     free-monthly-extractions: ${AI_FREE_MONTHLY_EXTRACTIONS:1}
     free-monthly-analyses: ${AI_FREE_MONTHLY_ANALYSES:3}
     pro-monthly-extractions: ${AI_PRO_MONTHLY_EXTRACTIONS:20}

@@ -80,9 +80,14 @@ public class StudySessionService {
                 now);
         StudySession savedSession = studySessionRepository.saveAndFlush(session);
 
-        ReviewSchedule schedule = reviewEngineService.applySession(savedSession, now);
-
         LocalDate studyDateUtc = LocalDate.ofInstant(savedSession.getFinishedAt(), ZoneOffset.UTC);
+        boolean retroactiveSession =
+                student.getLastStudyDate() != null && studyDateUtc.isBefore(student.getLastStudyDate());
+
+        ReviewSchedule schedule = retroactiveSession
+                ? recalculateTopicSchedule(currentUserId, request.topicId(), now)
+                : reviewEngineService.applySession(savedSession, now);
+
         student.registerStudySession(studyDateUtc, now);
         User updatedStudent = userRepository.saveAndFlush(student);
 

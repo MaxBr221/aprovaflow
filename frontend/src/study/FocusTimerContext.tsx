@@ -100,6 +100,9 @@ export interface FocusTimerContextValue {
   startBreak: (customBreakMinutes?: number) => void;
   toggleBreakPause: () => void;
   skipBreakToReadyFocus: () => void;
+  zenMode: boolean;
+  setZenMode: (enabled: boolean) => void;
+  toggleZenMode: () => void;
 }
 
 const FocusTimerContext = createContext<FocusTimerContextValue | null>(null);
@@ -153,6 +156,7 @@ function FocusTimerSession({
   const [importedScoreboard, setImportedScoreboard] = useState<ImportedScoreboard | null>(
     () => initialSnapshot?.importedScoreboard ?? null,
   );
+  const [zenMode, setZenModeState] = useState(false);
 
   const initialTick = useMemo(
     () =>
@@ -468,6 +472,14 @@ function FocusTimerSession({
     }));
   }, []);
 
+  const setZenMode = useCallback((enabled: boolean) => {
+    setZenModeState(enabled);
+  }, []);
+
+  const toggleZenMode = useCallback(() => {
+    setZenModeState((current) => !current);
+  }, []);
+
   const fatigueGuidance = useMemo(() => {
     const continuousFocusMs = computeContinuousFocusMs(
       displayElapsedMs,
@@ -500,6 +512,9 @@ function FocusTimerSession({
       startBreak,
       toggleBreakPause,
       skipBreakToReadyFocus,
+      zenMode,
+      setZenMode,
+      toggleZenMode,
     }),
     [
       runtime.timerState,
@@ -522,6 +537,9 @@ function FocusTimerSession({
       startBreak,
       toggleBreakPause,
       skipBreakToReadyFocus,
+      zenMode,
+      setZenMode,
+      toggleZenMode,
     ],
   );
 

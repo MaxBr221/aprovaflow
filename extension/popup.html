@@ -12,6 +12,15 @@
         <p id="source-badge" class="source-badge" role="status">Analisando aba atual...</p>
       </header>
 
+      <div class="mode-switch" role="group" aria-label="Modo de importação">
+        <button id="mode-scoreboard-btn" class="mode-btn" type="button" aria-pressed="true">
+          Placar (/foco)
+        </button>
+        <button id="mode-flashcard-btn" class="mode-btn" type="button" aria-pressed="false">
+          Capturar Erro
+        </button>
+      </div>
+
       <div id="popup-error" class="feedback feedback-error" role="alert" hidden></div>
       <div id="popup-success" class="feedback feedback-success" role="status" hidden></div>
 
@@ -24,7 +33,7 @@
           </select>
         </div>
 
-        <div class="field-grid">
+        <div id="scoreboard-fields" class="field-grid">
           <div class="field">
             <label for="attempted-input">Questões resolvidas</label>
             <input id="attempted-input" name="attempted" type="number" min="1" step="1" value="0" />
@@ -33,6 +42,41 @@
           <div class="field">
             <label for="correct-input">Acertos</label>
             <input id="correct-input" name="correct" type="number" min="0" step="1" value="0" />
+          </div>
+        </div>
+
+        <div id="flashcard-fields" class="flashcard-fields" hidden>
+          <div class="field">
+            <label for="flashcard-summary-input">Pergunta / Erro (frente)</label>
+            <textarea
+              id="flashcard-summary-input"
+              name="summary"
+              rows="3"
+              maxlength="600"
+              placeholder="Enunciado ou pegadinha capturada..."
+            ></textarea>
+          </div>
+
+          <div class="field">
+            <label for="flashcard-answer-input">Gabarito (opcional)</label>
+            <input
+              id="flashcard-answer-input"
+              name="answer"
+              type="text"
+              maxlength="500"
+              placeholder="Ex: Certo, Errado ou Letra B"
+            />
+          </div>
+
+          <div class="field">
+            <label for="flashcard-details-input">Comentário / Explicação (opcional)</label>
+            <textarea
+              id="flashcard-details-input"
+              name="details"
+              rows="2"
+              maxlength="1500"
+              placeholder="Artigo da lei ou explicação..."
+            ></textarea>
           </div>
         </div>
 

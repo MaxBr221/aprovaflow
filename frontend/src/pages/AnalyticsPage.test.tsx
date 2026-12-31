@@ -21,7 +21,7 @@ const SAMPLE_USER = {
 };
 
 interface MockAnalyticsPayload {
-  range: "WEEK" | "MONTH" | "QUARTER" | "YEAR";
+  range: "WEEK" | "MONTH" | "QUARTER" | "YEAR" | "ALL" | "CUSTOM";
   startDate: string;
   endDate: string;
   totalDurationSeconds: number;
@@ -67,6 +67,42 @@ interface MockAnalyticsPayload {
     questionsCorrect: number;
     accuracyRate: number;
   }>;
+  hoursBySubject?: Array<{
+    subjectId: string;
+    subjectName: string;
+    subjectColorHex: string;
+    totalDurationSeconds: number;
+    totalMinutes: number;
+    hours: number;
+    percentage: number;
+    sessionCount: number;
+    questionsAttempted: number;
+    questionsCorrect: number;
+    accuracyRate: number | null;
+  }>;
+  hoursByStudyType?: Array<{
+    studyType: "THEORY" | "REVIEW" | "QUESTIONS" | "LAW";
+    label: string;
+    totalDurationSeconds: number;
+    totalMinutes: number;
+    hours: number;
+    percentage: number;
+    sessionCount: number;
+    questionsAttempted: number;
+    questionsCorrect: number;
+    accuracyRate: number | null;
+  }>;
+  durationHistogram?: Array<{
+    key: string;
+    label: string;
+    minMinutes: number;
+    maxMinutesExclusive: number | null;
+    sessionCount: number;
+    totalDurationSeconds: number;
+    totalHours: number;
+    sessionPercentage: number;
+    accuracyRate: number | null;
+  }>;
   fatigueThermometer?: {
     level: "INSUFFICIENT_DATA" | "NORMAL" | "ATTENTION" | "HIGH_FATIGUE";
     alertTriggered: boolean;
@@ -79,6 +115,35 @@ interface MockAnalyticsPayload {
     accuracyDropPoints: number | null;
     message: string;
   };
+  stackedTimeline?: Array<{
+    key: string;
+    label: string;
+    startDate: string;
+    endDate: string;
+    totalMinutes: number;
+    totalHours: number;
+    segments: Array<{
+      subjectId: string;
+      subjectName: string;
+      subjectColorHex: string;
+      totalMinutes: number;
+      hours: number;
+    }>;
+  }>;
+  hoursByTopic?: Array<{
+    topicId: string;
+    topicName: string;
+    subjectId: string;
+    subjectName: string;
+    totalDurationSeconds: number;
+    totalMinutes: number;
+    hours: number;
+    percentage: number;
+    sessionCount: number;
+    questionsAttempted: number;
+    questionsCorrect: number;
+    accuracyRate: number | null;
+  }>;
 }
 
 const WEEK_ANALYTICS: MockAnalyticsPayload = {
@@ -148,7 +213,9 @@ const MONTH_ANALYTICS: MockAnalyticsPayload = {
 };
 
 function installAnalyticsMock(
-  responses: Partial<Record<"week" | "month" | "quarter" | "year", MockAnalyticsPayload>>,
+  responses: Partial<
+    Record<"week" | "month" | "quarter" | "year" | "all" | "custom", MockAnalyticsPayload>
+  >,
   requestedUrls?: string[],
   planType: "FREE" | "PRO" = "PRO",
   mockExamConfig?: {
@@ -188,6 +255,23 @@ function installAnalyticsMock(
       aiConfigured?: boolean;
       analysisRemaining?: number;
     };
+    sessions?: Array<{
+      id: string;
+      topicId: string;
+      topicName: string;
+      subjectId: string;
+      subjectName: string;
+      subjectColorHex: string;
+      planId: string;
+      planName: string;
+      studyType: "THEORY" | "REVIEW" | "QUESTIONS" | "LAW";
+      durationSeconds: number;
+      questionsAttempted: number;
+      questionsCorrect: number;
+      startedAt: string;
+      finishedAt: string;
+      createdAt: string;
+    }>;
   },
 ) {
   const mockPlans = mockExamConfig?.plans ?? [
@@ -365,12 +449,22 @@ function installAnalyticsMock(
       });
     }
 
+    if (method === "GET" && url === "/api/v1/sessions") {
+      return reply(200, mockExamConfig?.sessions ?? []);
+    }
+
     if (method === "GET" && url.startsWith("/api/v1/analytics")) {
       const rangeParam =
         typeof config.params?.range === "string" ? config.params.range : "week";
-      requestedUrls?.push(`${url}?range=${rangeParam}`);
+      const startParam =
+        typeof config.params?.startDate === "string" ? `&startDate=${config.params.startDate}` : "";
+      const endParam =
+        typeof config.params?.endDate === "string" ? `&endDate=${config.params.endDate}` : "";
+      const subjectParam =
+        typeof config.params?.subjectId === "string" ? `&subjectId=${config.params.subjectId}` : "";
+      requestedUrls?.push(`${url}?range=${rangeParam}${startParam}${endParam}${subjectParam}`);
       const payload =
-        responses[rangeParam as "week" | "month" | "quarter" | "year"];
+        responses[rangeParam as "week" | "month" | "quarter" | "year" | "all" | "custom"];
       if (!payload) {
         return reply(500, { detail: "Erro ao consultar métricas." });
       }
@@ -626,34 +720,19 @@ describe("Tela Desempenho (DAS-04)", () => {
     expect(calls).toEqual(["/api/v1/analytics?range=week", "/api/v1/billing/checkout"]);
   }, 15000);
 
-  it("exibe o card Termômetro de Fadiga com alerta e comparativo de acerto após 60 minutos", async () => {
-    installAnalyticsMock({
-      week: {
-        ...WEEK_ANALYTICS,
-        fatigueThermometer: {
-          level: "HIGH_FATIGUE",
-          alertTriggered: true,
-          thresholdMinutes: 60,
-          maxContinuousMinutes: 75,
-          baselineQuestionsAttempted: 30,
-          baselineAccuracyRate: 83.33,
-          prolongedQuestionsAttempted: 15,
-          prolongedAccuracyRate: 60.0,
-          accuracyDropPoints: 23.33,
-          message: "Fadiga alta detectada: queda de 23.33 p.p. no acerto após 60 minutos contínuos.",
-        },
-      },
-    });
-
+  it("mantém /desempenho focado em gráficos e simulados sem exibir os cards removidos", async () => {
+    installAnalyticsMock({ week: WEEK_ANALYTICS });
     renderAnalyticsRoute();
 
-    const thermometer = await screen.findByRole("region", { name: /termômetro de fadiga/i });
-    expect(thermometer).toHaveTextContent(/fadiga alta/i);
-    expect(thermometer).toHaveTextContent(/75 min/i);
-    expect(thermometer).toHaveTextContent(/83,3%/i);
-    expect(thermometer).toHaveTextContent(/60,0%/i);
-    expect(thermometer).toHaveTextContent(/-23,3 p\.p\./i);
-    expect(thermometer).toHaveTextContent(/queda de 23\.33 p\.p\./i);
+    expect(
+      await screen.findByRole("region", { name: /evolução de simulados/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: /termômetro de fadiga/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: /copiloto tático com ia/i }),
+    ).not.toBeInTheDocument();
   }, 15000);
 
   it("alterna agrupamento entre Diário, Semanal (12 semanas) e Mensal (12 meses) mesmo no Free e exibe evolução da taxa de acerto", async () => {
@@ -984,97 +1063,678 @@ describe("Tela Desempenho (DAS-04)", () => {
     ).toBeInTheDocument();
   }, 15000);
 
-  it("gera plano tático semanal com IA em /desempenho e bloqueia quando sem sessões ou sem e-mail verificado", async () => {
-    const tracker = installAnalyticsMock({ week: WEEK_ANALYTICS }, undefined, "FREE", {
-      ai: { emailVerified: true, analysisRemaining: 3 },
+  it("permite navegar pelas abas Evolução, Tipo de Estudo, Matérias e Histograma escolhendo Pizza, Rosca, Barras, Radar e Histograma com persistência", async () => {
+    installAnalyticsMock({
+      week: {
+        ...WEEK_ANALYTICS,
+        hoursBySubject: [
+          {
+            subjectId: "sub-penal",
+            subjectName: "Direito Penal",
+            subjectColorHex: "#DC2626",
+            totalDurationSeconds: 5400,
+            totalMinutes: 90,
+            hours: 1.5,
+            percentage: 42.86,
+            sessionCount: 2,
+            questionsAttempted: 30,
+            questionsCorrect: 15,
+            accuracyRate: 50.0,
+          },
+          {
+            subjectId: "sub-port",
+            subjectName: "Português",
+            subjectColorHex: "#2563EB",
+            totalDurationSeconds: 3600,
+            totalMinutes: 60,
+            hours: 1.0,
+            percentage: 28.57,
+            sessionCount: 1,
+            questionsAttempted: 40,
+            questionsCorrect: 36,
+            accuracyRate: 90.0,
+          },
+          {
+            subjectId: "sub-atual",
+            subjectName: "Atualidades",
+            subjectColorHex: "#F59E0B",
+            totalDurationSeconds: 3600,
+            totalMinutes: 60,
+            hours: 1.0,
+            percentage: 28.57,
+            sessionCount: 1,
+            questionsAttempted: 0,
+            questionsCorrect: 0,
+            accuracyRate: null,
+          },
+        ],
+        hoursByStudyType: [
+          {
+            studyType: "QUESTIONS",
+            label: "Questões",
+            totalDurationSeconds: 5400,
+            totalMinutes: 90,
+            hours: 1.5,
+            percentage: 42.86,
+            sessionCount: 2,
+            questionsAttempted: 70,
+            questionsCorrect: 51,
+            accuracyRate: 72.86,
+          },
+          {
+            studyType: "THEORY",
+            label: "Teoria",
+            totalDurationSeconds: 3600,
+            totalMinutes: 60,
+            hours: 1.0,
+            percentage: 28.57,
+            sessionCount: 1,
+            questionsAttempted: 0,
+            questionsCorrect: 0,
+            accuracyRate: null,
+          },
+          {
+            studyType: "REVIEW",
+            label: "Revisão",
+            totalDurationSeconds: 3600,
+            totalMinutes: 60,
+            hours: 1.0,
+            percentage: 28.57,
+            sessionCount: 1,
+            questionsAttempted: 20,
+            questionsCorrect: 14,
+            accuracyRate: 70.0,
+          },
+          {
+            studyType: "LAW",
+            label: "Lei Seca",
+            totalDurationSeconds: 0,
+            totalMinutes: 0,
+            hours: 0,
+            percentage: 0,
+            sessionCount: 0,
+            questionsAttempted: 0,
+            questionsCorrect: 0,
+            accuracyRate: null,
+          },
+        ],
+        durationHistogram: [
+          {
+            key: "UNDER_25",
+            label: "< 25 min",
+            minMinutes: 0,
+            maxMinutesExclusive: 25,
+            sessionCount: 1,
+            totalDurationSeconds: 1200,
+            totalHours: 0.33,
+            sessionPercentage: 25.0,
+            accuracyRate: null,
+          },
+          {
+            key: "FROM_25_TO_44",
+            label: "25–44 min",
+            minMinutes: 25,
+            maxMinutesExclusive: 45,
+            sessionCount: 2,
+            totalDurationSeconds: 4200,
+            totalHours: 1.17,
+            sessionPercentage: 50.0,
+            accuracyRate: 75.0,
+          },
+          {
+            key: "FROM_45_TO_59",
+            label: "45–59 min",
+            minMinutes: 45,
+            maxMinutesExclusive: 60,
+            sessionCount: 0,
+            totalDurationSeconds: 0,
+            totalHours: 0,
+            sessionPercentage: 0,
+            accuracyRate: null,
+          },
+          {
+            key: "AT_LEAST_60",
+            label: "60+ min",
+            minMinutes: 60,
+            maxMinutesExclusive: null,
+            sessionCount: 1,
+            totalDurationSeconds: 7200,
+            totalHours: 2.0,
+            sessionPercentage: 25.0,
+            accuracyRate: 60.0,
+          },
+        ],
+      },
     });
 
-    const firstRender = renderAnalyticsRoute();
+    const firstMount = renderAnalyticsRoute();
 
-    const copilotSection = await screen.findByRole("region", {
-      name: /copiloto tático com ia/i,
+    const viewTabs = await screen.findByRole("tablist", {
+      name: /visualizações de desempenho/i,
     });
-    expect(within(copilotSection).getByText(/3 restantes neste mês \(3\/3\)/i)).toBeInTheDocument();
+    expect(within(viewTabs).getByRole("tab", { name: /^evolução$/i })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
 
-    fireEvent.click(within(copilotSection).getByRole("button", { name: /gerar roteiro tático/i }));
+    // 1. Aba Tipo de Estudo -> inicia em Pizza, exibe percentuais e alterna para Rosca e Barras horizontais
+    fireEvent.click(within(viewTabs).getByRole("tab", { name: /tipo de estudo/i }));
+    const studyTypeSection = await screen.findByRole("region", {
+      name: /distribuição por tipo de estudo/i,
+    });
+    expect(studyTypeSection).toHaveAttribute("data-chart-style", "pie");
+    expect(within(studyTypeSection).getByText("Questões")).toBeInTheDocument();
+    expect(within(studyTypeSection).getByText(/42,9%/)).toBeInTheDocument();
+    expect(within(studyTypeSection).getByText("Teoria")).toBeInTheDocument();
+    expect(within(studyTypeSection).getByText("Revisão")).toBeInTheDocument();
 
+    const studyTypeStyleGroup = within(studyTypeSection).getByRole("group", {
+      name: /estilo do gráfico/i,
+    });
+    fireEvent.click(within(studyTypeStyleGroup).getByRole("button", { name: /^rosca$/i }));
+    expect(studyTypeSection).toHaveAttribute("data-chart-style", "donut");
+
+    fireEvent.click(
+      within(studyTypeStyleGroup).getByRole("button", { name: /barras horizontais/i }),
+    );
+    expect(studyTypeSection).toHaveAttribute("data-chart-style", "horizontalBar");
+
+    // 2. Aba Matérias -> inclui matéria sem questões (Atualidades) e suporta Radar + Pizza
+    fireEvent.click(within(viewTabs).getByRole("tab", { name: /^matérias$/i }));
+    const subjectsSection = await screen.findByRole("region", {
+      name: /distribuição por matéria/i,
+    });
+    expect(within(subjectsSection).getByText("Atualidades")).toBeInTheDocument();
+    expect(within(subjectsSection).getByText(/42,9%/)).toBeInTheDocument();
+
+    const subjectStyleGroup = within(subjectsSection).getByRole("group", {
+      name: /estilo do gráfico/i,
+    });
+    fireEvent.click(within(subjectStyleGroup).getByRole("button", { name: /^radar$/i }));
+    expect(subjectsSection).toHaveAttribute("data-chart-style", "radar");
     expect(
-      await within(copilotSection).findByText("Reforce Direito Penal em blocos menores"),
-    ).toBeInTheDocument();
-    expect(within(copilotSection).getByText("Direito Penal")).toBeInTheDocument();
-    expect(within(copilotSection).getByText(/45%/)).toBeInTheDocument();
-    expect(
-      within(copilotSection).getByText(/inserir pausa curta a cada 50 minutos contínuos/i),
-    ).toBeInTheDocument();
-    expect(
-      within(copilotSection).getByText(/2 restantes neste mês \(2\/3\)/i),
-    ).toBeInTheDocument();
-    expect(tracker.tacticalPlanRequests).toEqual([{ range: "week" }]);
-    expect(within(copilotSection).getByRole("button", { name: /roteiro gerado/i })).toBeDisabled();
+      subjectsSection.querySelector(".recharts-wrapper, .recharts-responsive-container"),
+    ).not.toBeNull();
 
-    firstRender.unmount();
+    // 3. Aba Histograma -> exibe 4 faixas de duração e alterna para Barras (%) e Linha
+    fireEvent.click(within(viewTabs).getByRole("tab", { name: /^histograma$/i }));
+    const histogramSection = await screen.findByRole("region", {
+      name: /histograma de duração das sessões/i,
+    });
+    expect(histogramSection).toHaveAttribute("data-chart-style", "histogram");
+    expect(within(histogramSection).getByText("< 25 min")).toBeInTheDocument();
+    expect(within(histogramSection).getByText("25–44 min")).toBeInTheDocument();
+    expect(within(histogramSection).getByText("60+ min")).toBeInTheDocument();
+    expect(within(histogramSection).getByText(/50,0%/)).toBeInTheDocument();
 
-    // 1. E-mail não verificado bloqueia mesmo quando já existem sessões registradas
+    const histogramStyleGroup = within(histogramSection).getByRole("group", {
+      name: /estilo do histograma/i,
+    });
+    fireEvent.click(within(histogramStyleGroup).getByRole("button", { name: /barras \(%\)/i }));
+    expect(histogramSection).toHaveAttribute("data-chart-style", "percentageBar");
+
+    fireEvent.click(within(histogramStyleGroup).getByRole("button", { name: /^linha$/i }));
+    expect(histogramSection).toHaveAttribute("data-chart-style", "line");
+
+    // 4. Persiste os estilos escolhidos por aba após recarregar
+    firstMount.unmount();
+    renderAnalyticsRoute();
+
+    const reloadedTabs = await screen.findByRole("tablist", {
+      name: /visualizações de desempenho/i,
+    });
+    fireEvent.click(within(reloadedTabs).getByRole("tab", { name: /tipo de estudo/i }));
+    expect(
+      await screen.findByRole("region", { name: /distribuição por tipo de estudo/i }),
+    ).toHaveAttribute("data-chart-style", "horizontalBar");
+
+    fireEvent.click(within(reloadedTabs).getByRole("tab", { name: /^matérias$/i }));
+    expect(
+      await screen.findByRole("region", { name: /distribuição por matéria/i }),
+    ).toHaveAttribute("data-chart-style", "radar");
+
+    fireEvent.click(within(reloadedTabs).getByRole("tab", { name: /^histograma$/i }));
+    expect(
+      await screen.findByRole("region", { name: /histograma de duração das sessões/i }),
+    ).toHaveAttribute("data-chart-style", "line");
+  }, 15000);
+
+  it("exibe Mapa de Constância diário na aba Evolução e permite filtrar matérias pelo nome", async () => {
+    installAnalyticsMock({
+      week: {
+        ...WEEK_ANALYTICS,
+        hoursBySubject: [
+          {
+            subjectId: "sub-penal",
+            subjectName: "Direito Penal",
+            subjectColorHex: "#DC2626",
+            totalDurationSeconds: 5400,
+            totalMinutes: 90,
+            hours: 1.5,
+            percentage: 42.9,
+            sessionCount: 2,
+            questionsAttempted: 30,
+            questionsCorrect: 15,
+            accuracyRate: 50.0,
+          },
+          {
+            subjectId: "sub-port",
+            subjectName: "Português",
+            subjectColorHex: "#2563EB",
+            totalDurationSeconds: 3600,
+            totalMinutes: 60,
+            hours: 1.0,
+            percentage: 28.6,
+            sessionCount: 1,
+            questionsAttempted: 40,
+            questionsCorrect: 36,
+            accuracyRate: 90.0,
+          },
+          {
+            subjectId: "sub-atual",
+            subjectName: "Atualidades",
+            subjectColorHex: "#0EA5E9",
+            totalDurationSeconds: 3600,
+            totalMinutes: 60,
+            hours: 1.0,
+            percentage: 28.6,
+            sessionCount: 1,
+            questionsAttempted: 0,
+            questionsCorrect: 0,
+            accuracyRate: null,
+          },
+        ],
+      },
+    });
+
+    renderAnalyticsRoute();
+
+    const heatmap = await screen.findByRole("region", { name: /mapa de constância/i });
+    expect(heatmap).toHaveTextContent(/3 de 7 dias ativos/i);
+
+    const viewTabs = screen.getByRole("tablist", {
+      name: /visualizações de desempenho/i,
+    });
+    fireEvent.click(within(viewTabs).getByRole("tab", { name: /^matérias$/i }));
+
+    const subjectsSection = await screen.findByRole("region", {
+      name: /distribuição por matéria/i,
+    });
+    const filterInput = within(subjectsSection).getByLabelText(/filtrar matéria/i);
+
+    fireEvent.change(filterInput, { target: { value: "penal" } });
+    expect(within(subjectsSection).getByText("Direito Penal")).toBeInTheDocument();
+    expect(within(subjectsSection).queryByText("Português")).not.toBeInTheDocument();
+    expect(within(subjectsSection).queryByText("Atualidades")).not.toBeInTheDocument();
+
+    fireEvent.click(within(subjectsSection).getByRole("button", { name: /limpar filtro/i }));
+    expect(within(subjectsSection).getByText("Português")).toBeInTheDocument();
+    expect(within(subjectsSection).getByText("Atualidades")).toBeInTheDocument();
+  }, 15000);
+
+  it("permite configurar nota de corte alvo em Simulados com comparativo e persistência", async () => {
     installAnalyticsMock({ week: WEEK_ANALYTICS }, undefined, "FREE", {
-      ai: { emailVerified: false, analysisRemaining: 3 },
+      plans: [
+        {
+          id: "plan-pf",
+          name: "Polícia Federal",
+          description: null,
+          examDate: "2027-02-13",
+          active: true,
+          createdAt: "2026-12-26T12:00:00Z",
+          updatedAt: "2026-12-26T12:00:00Z",
+        },
+      ],
+      initialMockExamsByPlan: {
+        "plan-pf": [
+          {
+            id: "exam-1",
+            planId: "plan-pf",
+            title: "Simulado PF #01",
+            takenOn: "2026-12-15",
+            scoringMode: "CEBRASPE",
+            wrongPenalty: 1.0,
+            totalQuestions: 120,
+            correctAnswers: 78,
+            wrongAnswers: 24,
+            blankAnswers: 18,
+            rawScore: 78,
+            netScore: 54,
+            netPercentage: 45,
+            durationMinutes: 240,
+            notes: "Primeiro simulado",
+            createdAt: "2026-12-15T15:00:00Z",
+            updatedAt: "2026-12-15T15:00:00Z",
+          },
+        ],
+      },
     });
-    const unverifiedRender = renderAnalyticsRoute();
-    const unverifiedCopilot = await screen.findByRole("region", {
-      name: /copiloto tático com ia/i,
-    });
-    expect(
-      within(unverifiedCopilot).getByText(/confirme seu e-mail para liberar/i),
-    ).toBeInTheDocument();
-    expect(
-      within(unverifiedCopilot).getByRole("button", { name: /gerar roteiro tático/i }),
-    ).toBeDisabled();
-    unverifiedRender.unmount();
 
-    // 2. E-mail verificado mas sem sessões no período -> orienta registrar sessão
+    const firstMount = renderAnalyticsRoute();
+
+    const mockSection = await screen.findByRole("region", {
+      name: /evolução de simulados/i,
+    });
+    const targetInput = await within(mockSection).findByLabelText(/nota de corte/i);
+
+    fireEvent.change(targetInput, { target: { value: "70" } });
+    expect(within(mockSection).getByText(/faltam 16,00 pts para o corte/i)).toBeInTheDocument();
+
+    fireEvent.change(targetInput, { target: { value: "50" } });
+    expect(within(mockSection).getByText(/acima da nota de corte \(\+4,00\)/i)).toBeInTheDocument();
+
+    firstMount.unmount();
+    renderAnalyticsRoute();
+
+    const reloadedMockSection = await screen.findByRole("region", {
+      name: /evolução de simulados/i,
+    });
+    expect(await within(reloadedMockSection).findByLabelText(/nota de corte/i)).toHaveValue(50);
+    expect(
+      within(reloadedMockSection).getByText(/acima da nota de corte \(\+4,00\)/i),
+    ).toBeInTheDocument();
+  }, 15000);
+
+  it("permite Total, Customizar e navegação de período para Pro, exibe Linha do Tempo empilhada, Tópicos com Pareto e exporta CSV", async () => {
+    const calls: string[] = [];
+    const baseHoursBySubject = [
+      {
+        subjectId: "sub-penal",
+        subjectName: "Direito Penal",
+        subjectColorHex: "#DC2626",
+        totalDurationSeconds: 5400,
+        totalMinutes: 90,
+        hours: 1.5,
+        percentage: 60.0,
+        sessionCount: 2,
+        questionsAttempted: 30,
+        questionsCorrect: 15,
+        accuracyRate: 50.0,
+      },
+      {
+        subjectId: "sub-port",
+        subjectName: "Português",
+        subjectColorHex: "#2563EB",
+        totalDurationSeconds: 3600,
+        totalMinutes: 60,
+        hours: 1.0,
+        percentage: 40.0,
+        sessionCount: 1,
+        questionsAttempted: 40,
+        questionsCorrect: 36,
+        accuracyRate: 90.0,
+      },
+    ];
+    const topicRows = [
+      {
+        topicId: "top-crime",
+        topicName: "Teoria do Crime",
+        subjectId: "sub-penal",
+        subjectName: "Direito Penal",
+        totalDurationSeconds: 5400,
+        totalMinutes: 90,
+        hours: 1.5,
+        percentage: 60.0,
+        sessionCount: 2,
+        questionsAttempted: 30,
+        questionsCorrect: 15,
+        accuracyRate: 50.0,
+      },
+      {
+        topicId: "top-crase",
+        topicName: "Crase",
+        subjectId: "sub-port",
+        subjectName: "Português",
+        totalDurationSeconds: 3600,
+        totalMinutes: 60,
+        hours: 1.0,
+        percentage: 40.0,
+        sessionCount: 1,
+        questionsAttempted: 40,
+        questionsCorrect: 36,
+        accuracyRate: 90.0,
+      },
+    ];
+    const stackedTimeline = [
+      {
+        key: "2026-12-22",
+        label: "22/12",
+        startDate: "2026-12-22",
+        endDate: "2026-12-22",
+        totalMinutes: 90,
+        totalHours: 1.5,
+        segments: [
+          {
+            subjectId: "sub-penal",
+            subjectName: "Direito Penal",
+            subjectColorHex: "#DC2626",
+            totalMinutes: 90,
+            hours: 1.5,
+          },
+        ],
+      },
+      {
+        key: "2026-12-28",
+        label: "28/12",
+        startDate: "2026-12-28",
+        endDate: "2026-12-28",
+        totalMinutes: 60,
+        totalHours: 1.0,
+        segments: [
+          {
+            subjectId: "sub-port",
+            subjectName: "Português",
+            subjectColorHex: "#2563EB",
+            totalMinutes: 60,
+            hours: 1.0,
+          },
+        ],
+      },
+    ];
+
     installAnalyticsMock(
       {
         week: {
           ...WEEK_ANALYTICS,
-          totalDurationSeconds: 0,
-          totalHours: 0,
-          totalQuestionsAttempted: 0,
-          totalQuestionsCorrect: 0,
-          averageQuestionsPerHour: 0,
-          subjectAccuracy: [],
+          hoursBySubject: baseHoursBySubject,
+          hoursByTopic: topicRows,
+          stackedTimeline,
+        },
+        all: {
+          ...MONTH_ANALYTICS,
+          range: "ALL",
+          startDate: "2026-10-01",
+          endDate: "2026-12-28",
+          hoursBySubject: baseHoursBySubject,
+          hoursByTopic: topicRows,
+          stackedTimeline,
+        },
+        custom: {
+          ...MONTH_ANALYTICS,
+          range: "CUSTOM",
+          startDate: "2026-12-01",
+          endDate: "2026-12-20",
+          hoursBySubject: baseHoursBySubject,
+          hoursByTopic: topicRows,
+          stackedTimeline,
         },
       },
+      calls,
+      "PRO",
+      {
+        sessions: [
+          {
+            id: "ses-1",
+            topicId: "top-crime",
+            topicName: "Teoria do Crime",
+            subjectId: "sub-penal",
+            subjectName: "Direito Penal",
+            subjectColorHex: "#DC2626",
+            planId: "plan-default",
+            planName: "Polícia Federal",
+            studyType: "QUESTIONS",
+            durationSeconds: 5400,
+            questionsAttempted: 30,
+            questionsCorrect: 15,
+            startedAt: "2026-12-22T12:00:00Z",
+            finishedAt: "2026-12-22T13:30:00Z",
+            createdAt: "2026-12-22T13:30:00Z",
+          },
+        ],
+      },
+    );
+
+    const createObjectUrlSpy = vi.fn(() => "blob:aprovaflow-csv");
+    const revokeObjectUrlSpy = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", { writable: true, value: createObjectUrlSpy });
+    Object.defineProperty(URL, "revokeObjectURL", { writable: true, value: revokeObjectUrlSpy });
+
+    renderAnalyticsRoute();
+
+    const rangeGroup = await screen.findByRole("group", { name: /filtro de período/i });
+    fireEvent.click(within(rangeGroup).getByRole("button", { name: /^total$/i }));
+    await waitFor(() => {
+      expect(calls).toContain("/api/v1/analytics?range=all");
+    });
+
+    fireEvent.click(within(rangeGroup).getByRole("button", { name: /^customizar$/i }));
+    fireEvent.change(screen.getByLabelText(/início do período/i), {
+      target: { value: "2026-12-01" },
+    });
+    fireEvent.change(screen.getByLabelText(/final do período/i), {
+      target: { value: "2026-12-20" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /aplicar período/i }));
+    await waitFor(() => {
+      expect(calls).toContain("/api/v1/analytics?range=custom&startDate=2026-12-01&endDate=2026-12-20");
+    });
+
+    // Aba Linha do Tempo empilhada por matéria
+    const viewTabs = screen.getByRole("tablist", { name: /visualizações de desempenho/i });
+    fireEvent.click(within(viewTabs).getByRole("tab", { name: /linha do tempo/i }));
+    const timelineSection = await screen.findByRole("region", {
+      name: /linha do tempo por matéria/i,
+    });
+    expect(
+      timelineSection.querySelector(".recharts-wrapper, .recharts-responsive-container"),
+    ).not.toBeNull();
+
+    // Aba Matérias -> Drill-down para Tópicos + Matriz Pareto
+    fireEvent.click(within(viewTabs).getByRole("tab", { name: /^matérias$/i }));
+    const subjectsSection = await screen.findByRole("region", {
+      name: /distribuição por matéria/i,
+    });
+    fireEvent.click(within(subjectsSection).getByRole("button", { name: /^tópicos$/i }));
+    expect(within(subjectsSection).getByText("Teoria do Crime")).toBeInTheDocument();
+    expect(within(subjectsSection).getByText(/prioridade alta/i)).toBeInTheDocument();
+    fireEvent.change(within(subjectsSection).getByLabelText(/filtrar por matéria/i), {
+      target: { value: "sub-penal" },
+    });
+    expect(within(subjectsSection).queryByText("Crase")).not.toBeInTheDocument();
+
+    // Exportar CSV
+    fireEvent.click(screen.getByRole("button", { name: /exportar csv/i }));
+    await waitFor(() => {
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    });
+  }, 15000);
+
+  it("exibe aba Calendário mensal interativo, modal de Card Compartilhável e Detector de Chute Cebraspe", async () => {
+    installAnalyticsMock(
+      { week: WEEK_ANALYTICS },
       undefined,
       "FREE",
-      { ai: { emailVerified: true, analysisRemaining: 3 } },
+      {
+        plans: [
+          {
+            id: "plan-pf",
+            name: "Polícia Federal",
+            description: null,
+            examDate: "2027-02-13",
+            active: true,
+            createdAt: "2026-12-26T12:00:00Z",
+            updatedAt: "2026-12-26T12:00:00Z",
+          },
+        ],
+        initialMockExamsByPlan: {
+          "plan-pf": [
+            {
+              id: "exam-1",
+              planId: "plan-pf",
+              title: "Simulado PF #01",
+              takenOn: "2026-12-15",
+              scoringMode: "CEBRASPE",
+              wrongPenalty: 1.0,
+              totalQuestions: 120,
+              correctAnswers: 78,
+              wrongAnswers: 24,
+              blankAnswers: 18,
+              rawScore: 78,
+              netScore: 54,
+              netPercentage: 45,
+              durationMinutes: 240,
+              notes: null,
+              createdAt: "2026-12-15T15:00:00Z",
+              updatedAt: "2026-12-15T15:00:00Z",
+            },
+          ],
+        },
+        sessions: [
+          {
+            id: "ses-cal-1",
+            topicId: "top-crase",
+            topicName: "Uso da Crase",
+            subjectId: "sub-port",
+            subjectName: "Português",
+            subjectColorHex: "#2563EB",
+            planId: "plan-pf",
+            planName: "Polícia Federal",
+            studyType: "QUESTIONS",
+            durationSeconds: 3600,
+            questionsAttempted: 20,
+            questionsCorrect: 18,
+            startedAt: "2026-12-28T13:00:00Z",
+            finishedAt: "2026-12-28T14:00:00Z",
+            createdAt: "2026-12-28T14:00:00Z",
+          },
+        ],
+      },
     );
-    const emptyRender = renderAnalyticsRoute();
-    const emptyCopilot = await screen.findByRole("region", {
-      name: /copiloto tático com ia/i,
-    });
-    expect(
-      within(emptyCopilot).getByText(/registre ao menos uma sessão/i),
-    ).toBeInTheDocument();
-    expect(
-      within(emptyCopilot).getByRole("button", { name: /gerar roteiro tático/i }),
-    ).toBeDisabled();
-    emptyRender.unmount();
 
-    // 3. Cota mensal esgotada no Free exibe aviso + botão Assinar Pro no bloco de IA
-    installAnalyticsMock({ week: WEEK_ANALYTICS }, undefined, "FREE", {
-      ai: { emailVerified: true, analysisRemaining: 0 },
-    });
     renderAnalyticsRoute();
-    const exhaustedCopilot = await screen.findByRole("region", {
-      name: /copiloto tático com ia/i,
+
+    // 1. Detector de Chute Cebraspe no painel de Simulados
+    const mockSection = await screen.findByRole("region", {
+      name: /evolução de simulados/i,
     });
     expect(
-      within(exhaustedCopilot).getByText(/cota mensal de análises por ia esgotada/i),
+      await within(mockSection).findByText(/detector de chute/i),
     ).toBeInTheDocument();
     expect(
-      within(exhaustedCopilot).getByRole("button", { name: /assinar pro/i }),
+      within(mockSection).getByText(/24 erros descontaram -24,00 pts/i),
     ).toBeInTheDocument();
-    expect(
-      within(exhaustedCopilot).getByRole("button", { name: /gerar roteiro tático/i }),
-    ).toBeDisabled();
+
+    // 2. Modal de Card Compartilhável da Semana
+    fireEvent.click(screen.getByRole("button", { name: /compartilhar resumo/i }));
+    const shareDialog = await screen.findByRole("dialog", {
+      name: /compartilhar resumo da semana/i,
+    });
+    expect(within(shareDialog).getByText(/3,5 h/i)).toBeInTheDocument();
+    expect(within(shareDialog).getByText(/4 dias seguidos/i)).toBeInTheDocument();
+    fireEvent.click(within(shareDialog).getByRole("button", { name: /fechar resumo/i }));
+
+    // 3. Aba Calendário Mensal interativo
+    const viewTabs = screen.getByRole("tablist", { name: /visualizações de desempenho/i });
+    fireEvent.click(within(viewTabs).getByRole("tab", { name: /calendário/i }));
+
+    const calendarSection = await screen.findByRole("region", {
+      name: /calendário mensal de estudos/i,
+    });
+    const dayButton = await within(calendarSection).findByRole("button", {
+      name: /28\/12.*1h/i,
+    });
+    fireEvent.click(dayButton);
+
+    expect(await within(calendarSection).findByText("Uso da Crase")).toBeInTheDocument();
   }, 15000);
 });

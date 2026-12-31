@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +49,26 @@ public class GeminiHttpAiClient implements AiClient {
             throw new IllegalArgumentException("modelName é obrigatório.");
         }
 
+        try {
+            return generateSingleModel(modelName, request);
+        } catch (TransientProviderException ex) {
+            if (properties.hasFallbackModel() && !modelName.equals(properties.fallbackModel())) {
+                log.warn(
+                        "Modelo {} indisponível temporariamente ({}); tentando fallback para {}",
+                        modelName,
+                        ex.reason,
+                        properties.fallbackModel());
+                try {
+                    return generateSingleModel(properties.fallbackModel(), request);
+                } catch (TransientProviderException fallbackEx) {
+                    throw fallbackEx.serviceException;
+                }
+            }
+            throw ex.serviceException;
+        }
+    }
+
+    private AiGenerationResult generateSingleModel(String modelName, AiGenerationRequest request) {
         Map<String, Object> payload = buildPayload(modelName, request);
         String rawResponse;
         try {
@@ -61,23 +82,65 @@ public class GeminiHttpAiClient implements AiClient {
                     .body(String.class);
         } catch (RestClientResponseException ex) {
             int status = ex.getStatusCode().value();
-            log.warn("Gemini Interactions API retornou HTTP {} para o modelo {}", status, modelName);
-            throw new ServiceUnavailableException(
+            String safeBody = sanitizeLogSnippet(ex.getResponseBodyAsString());
+            log.warn(
+                    "Gemini Interactions API retornou HTTP {} para o modelo {}{}",
+                    status,
+                    modelName,
+                    safeBody.isEmpty() ? "" : ": " + safeBody);
+            ServiceUnavailableException wrapped = new ServiceUnavailableException(
                     "Falha temporária ao consultar o provedor de IA (HTTP " + status
                             + "). Sua cota mensal não foi consumida.");
+            if (status == 429 || status == 503 || status == 502 || status == 504) {
+                throw new TransientProviderException("HTTP " + status, wrapped);
+            }
+            throw wrapped;
         } catch (RestClientException ex) {
-            log.warn("Falha de transporte ao consultar Gemini Interactions API ({})", ex.getClass().getSimpleName());
-            throw new ServiceUnavailableException(
+            String safeCause = sanitizeLogSnippet(ex.getMostSpecificCause().getMessage());
+            log.warn(
+                    "Falha de transporte ao consultar Gemini Interactions API ({}){}",
+                    ex.getClass().getSimpleName(),
+                    safeCause.isEmpty() ? "" : ": " + safeCause);
+            ServiceUnavailableException wrapped = new ServiceUnavailableException(
                     "Não foi possível conectar ao provedor de IA no momento. Sua cota mensal não foi consumida.");
+            throw new TransientProviderException(ex.getClass().getSimpleName(), wrapped);
         }
 
         return parseResponse(rawResponse);
     }
 
+    private String sanitizeLogSnippet(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String sanitized = properties.redactSecret(raw).replaceAll("\\s+", " ").trim();
+        return sanitized.length() > 240 ? sanitized.substring(0, 240) + "..." : sanitized;
+    }
+
+    private static final class TransientProviderException extends RuntimeException {
+        private final String reason;
+        private final ServiceUnavailableException serviceException;
+
+        private TransientProviderException(String reason, ServiceUnavailableException serviceException) {
+            super(serviceException.getMessage(), serviceException);
+            this.reason = reason;
+            this.serviceException = serviceException;
+        }
+    }
+
     private Map<String, Object> buildPayload(String modelName, AiGenerationRequest request) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("model", modelName);
-        payload.put("input", request.prompt());
+        if (request.hasImage()) {
+            payload.put("input", List.of(
+                    Map.of("type", "text", "text", request.prompt()),
+                    Map.of(
+                            "type", "image",
+                            "data", request.imageBase64(),
+                            "mime_type", request.imageMimeType())));
+        } else {
+            payload.put("input", request.prompt());
+        }
         payload.put("store", false);
         if (request.systemInstruction() != null) {
             payload.put("system_instruction", request.systemInstruction());

@@ -99,7 +99,7 @@ class AnalyticsIntegrationTest {
                 5,
                 todayUtc.minusDays(10).atTime(14, 0).toInstant(ZoneOffset.UTC));
 
-        // 2 dias atrás: Penal (50.00%) + Atualidades (0 questões - apenas teoria)
+        // 2 dias atrás: Penal (50.00%, QUESTIONS) + Atualidades (0 questões - apenas THEORY)
         recordSession(
                 studentA.accessToken(),
                 penalTopic,
@@ -110,6 +110,7 @@ class AnalyticsIntegrationTest {
         recordSession(
                 studentA.accessToken(),
                 atualTopic,
+                "THEORY",
                 1800,
                 0,
                 0,
@@ -151,7 +152,20 @@ class AnalyticsIntegrationTest {
                 .andExpect(jsonPath("$.subjectAccuracy[0].subjectName").value("Direito Penal"))
                 .andExpect(jsonPath("$.subjectAccuracy[0].accuracyRate").value(50.0))
                 .andExpect(jsonPath("$.subjectAccuracy[1].subjectName").value("Português"))
-                .andExpect(jsonPath("$.subjectAccuracy[1].accuracyRate").value(90.0));
+                .andExpect(jsonPath("$.subjectAccuracy[1].accuracyRate").value(90.0))
+                .andExpect(jsonPath("$.hoursBySubject", hasSize(3)))
+                .andExpect(jsonPath("$.hoursBySubject[2].subjectName").value("Atualidades"))
+                .andExpect(jsonPath("$.hoursBySubject[2].percentage").value(20.0))
+                .andExpect(jsonPath("$.hoursByStudyType", hasSize(4)))
+                .andExpect(jsonPath("$.hoursByStudyType[0].studyType").value("QUESTIONS"))
+                .andExpect(jsonPath("$.hoursByStudyType[0].percentage").value(80.0))
+                .andExpect(jsonPath("$.hoursByStudyType[1].studyType").value("THEORY"))
+                .andExpect(jsonPath("$.hoursByStudyType[1].percentage").value(20.0))
+                .andExpect(jsonPath("$.durationHistogram", hasSize(4)))
+                .andExpect(jsonPath("$.durationHistogram[1].key").value("FROM_25_TO_44"))
+                .andExpect(jsonPath("$.durationHistogram[1].sessionCount").value(1))
+                .andExpect(jsonPath("$.durationHistogram[3].key").value("AT_LEAST_60"))
+                .andExpect(jsonPath("$.durationHistogram[3].sessionCount").value(2));
 
         // 2. range=month (30 dias, plano PRO): inclui Constitucional (25.00%) de 10 dias atrás como mais fraca
         User ana = userRepository.findById(studentA.userId()).orElseThrow();
@@ -273,8 +287,94 @@ class AnalyticsIntegrationTest {
                 .andExpect(jsonPath("$.monthlyEvolution[9].accuracyRate").value(50.0));
     }
 
+    @Test
+    void supportsAllAndCustomRangesWithStackedTimelineAndTopicBreakdownForProAndBlocksFree()
+            throws Exception {
+        Session student = registerAndLogin("Diego", "diego-total@example.com", "SenhaDiego!2026");
+        UUID planId = createPlan(student.accessToken(), "Receita Federal");
+        UUID tributarioId = createSubject(student.accessToken(), planId, "Direito Tributário", "#059669", 3);
+        UUID penalId = createSubject(student.accessToken(), planId, "Direito Penal", "#DC2626", 2);
+        UUID icmsTopicId = createTopic(student.accessToken(), tributarioId, "ICMS e IPI");
+        UUID crimeTopicId = createTopic(student.accessToken(), penalId, "Teoria do Crime");
+
+        LocalDate todayUtc = LocalDate.now(ZoneOffset.UTC);
+        LocalDate historicalDate = todayUtc.minusDays(45);
+        LocalDate recentDate = todayUtc.minusDays(2);
+
+        recordSession(
+                student.accessToken(),
+                icmsTopicId,
+                3600,
+                20,
+                16,
+                historicalDate.atTime(10, 0).toInstant(ZoneOffset.UTC));
+        recordSession(
+                student.accessToken(),
+                crimeTopicId,
+                1800,
+                10,
+                5,
+                recentDate.atTime(15, 0).toInstant(ZoneOffset.UTC));
+
+        // Free bloqueado em all e custom
+        mockMvc.perform(get("/api/v1/analytics?range=all")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken()))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+        mockMvc.perform(get("/api/v1/analytics?range=custom&startDate="
+                        + historicalDate
+                        + "&endDate="
+                        + todayUtc)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken()))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+        // Upgrade para PRO habilita all, custom, stackedTimeline e hoursByTopic
+        User diego = userRepository.findById(student.userId()).orElseThrow();
+        diego.updatePlanType(PlanType.PRO, Instant.now());
+        userRepository.saveAndFlush(diego);
+
+        mockMvc.perform(get("/api/v1/analytics?range=all")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.range").value("ALL"))
+                .andExpect(jsonPath("$.totalDurationSeconds").value(5400))
+                .andExpect(jsonPath("$.totalHours").value(1.5))
+                .andExpect(jsonPath("$.stackedTimeline").isArray())
+                .andExpect(jsonPath("$.hoursByTopic", hasSize(2)))
+                .andExpect(jsonPath("$.hoursByTopic[0].topicName").value("ICMS e IPI"))
+                .andExpect(jsonPath("$.hoursByTopic[0].accuracyRate").value(80.0));
+
+        mockMvc.perform(get("/api/v1/analytics?range=custom&startDate="
+                        + todayUtc.minusDays(5)
+                        + "&endDate="
+                        + todayUtc
+                        + "&subjectId="
+                        + penalId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + student.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.range").value("CUSTOM"))
+                .andExpect(jsonPath("$.totalDurationSeconds").value(1800))
+                .andExpect(jsonPath("$.hoursByTopic", hasSize(1)))
+                .andExpect(jsonPath("$.hoursByTopic[0].topicName").value("Teoria do Crime"))
+                .andExpect(jsonPath("$.hoursByTopic[0].accuracyRate").value(50.0));
+    }
+
     private void recordSession(
             String accessToken, UUID topicId, int durationSeconds, int attempted, int correct, Instant finishedAt)
+            throws Exception {
+        recordSession(accessToken, topicId, "QUESTIONS", durationSeconds, attempted, correct, finishedAt);
+    }
+
+    private void recordSession(
+            String accessToken,
+            UUID topicId,
+            String studyType,
+            int durationSeconds,
+            int attempted,
+            int correct,
+            Instant finishedAt)
             throws Exception {
         mockMvc.perform(post("/api/v1/sessions")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
@@ -282,7 +382,7 @@ class AnalyticsIntegrationTest {
                         .content("""
                                 {
                                   "topicId": "%s",
-                                  "studyType": "QUESTIONS",
+                                  "studyType": "%s",
                                   "durationSeconds": %d,
                                   "questionsAttempted": %d,
                                   "questionsCorrect": %d,
@@ -291,6 +391,7 @@ class AnalyticsIntegrationTest {
                                 }
                                 """.formatted(
                                 topicId,
+                                studyType,
                                 durationSeconds,
                                 attempted,
                                 correct,

@@ -14,6 +14,22 @@ export interface ScoreboardImportPayload {
   sourceUrl: string | null;
 }
 
+export interface ExtractedQuestionDraft {
+  source: ScoreboardSource;
+  sourceUrl: string;
+  summary: string;
+  answer: string | null;
+  details: string | null;
+}
+
+export interface FlashcardImportPayload {
+  source: ScoreboardSource;
+  sourceUrl: string | null;
+  summary: string;
+  answer?: string | null;
+  details?: string | null;
+}
+
 export interface ImportDispatchResult {
   mode: "postMessage" | "updatedTab" | "createdTab";
   targetUrl: string;

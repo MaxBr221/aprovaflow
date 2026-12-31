@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { ExternalLink, ListPlus, Pencil, Plus, Trash2 } from "lucide-react";
+import { BookMarked, ExternalLink, ListPlus, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
+import { TopicErrorNotesPanel } from "@/components/study/TopicErrorNotesPanel";
 import { Button } from "@/components/ui/button";
+import { useOptionalToast } from "@/components/ui/ToastContext";
 import { extractApiErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
@@ -36,6 +39,12 @@ export function TopicsPanel({
   const [bulkText, setBulkText] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [expandedErrorTopicId, setExpandedErrorTopicId] = useState<string | null>(null);
+  const { showToast } = useOptionalToast();
+
+  const completedCount = topics.filter((topic) => topic.completed).length;
+  const progressPct =
+    topics.length > 0 ? Math.round((completedCount / topics.length) * 100) : 0;
 
   function openCreateForm() {
     onError(null);
@@ -84,6 +93,9 @@ export function TopicsPanel({
       setMode("closed");
       setEditingTopicId(null);
       await onTopicsChanged();
+      showToast({
+        title: mode === "create" ? "Tópico adicionado" : "Tópico atualizado",
+      });
     } catch (err) {
       onError(extractApiErrorMessage(err, "Não foi possível salvar o tópico."));
     } finally {
@@ -103,6 +115,7 @@ export function TopicsPanel({
       setMode("closed");
       setBulkText("");
       await onTopicsChanged();
+      showToast({ title: "Tópicos importados em lote" });
     } catch (err) {
       onError(extractApiErrorMessage(err, "Não foi possível importar os tópicos."));
     } finally {
@@ -172,6 +185,23 @@ export function TopicsPanel({
           </div>
         )}
       </div>
+
+      {subject && topics.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>Progresso na matéria</span>
+            <span className="font-medium text-foreground">
+              {completedCount} de {topics.length} concluídos ({progressPct}%)
+            </span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+            <div
+              className="h-full rounded-full bg-emerald-500 transition-all"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {subject && (mode === "create" || mode === "edit") && (
         <form
@@ -278,99 +308,133 @@ export function TopicsPanel({
         </p>
       ) : (
         <ul className="space-y-2">
-          {topics.map((topic) => (
-            <li
-              key={topic.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-sm"
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <input
-                  type="checkbox"
-                  checked={topic.completed}
-                  disabled={busy}
-                  aria-label={`Marcar ${topic.name} como concluído`}
-                  onChange={() => void handleToggle(topic.id)}
-                  className="size-4 rounded border-input accent-primary"
-                />
-                <span
-                  className={cn(
-                    "truncate",
-                    topic.completed && "text-muted-foreground line-through",
-                  )}
-                >
-                  {topic.name}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1">
-                {isSafeExternalUrl(topic.externalQuestionsUrl) && (
-                  <a
-                    href={topic.externalQuestionsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`Abrir caderno de questões: ${topic.name}`}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent"
-                  >
-                    Caderno
-                    <ExternalLink className="size-3" aria-hidden="true" />
-                  </a>
-                )}
-
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  className="size-7"
-                  aria-label={`Editar ${topic.name}`}
-                  disabled={busy}
-                  onClick={() => openEditForm(topic)}
-                >
-                  <Pencil className="size-3.5" aria-hidden="true" />
-                </Button>
-
-                {confirmDeleteId === topic.id ? (
-                  <div
-                    role="group"
-                    aria-label="Confirmar exclusão do tópico"
-                    className="flex items-center gap-1"
-                  >
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="destructive"
-                      className="h-7 px-2 text-xs"
+          {topics.map((topic) => {
+            const showErrors = expandedErrorTopicId === topic.id;
+            return (
+              <li
+                key={topic.id}
+                className="space-y-3 rounded-lg border border-border px-3 py-2 text-sm"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={topic.completed}
                       disabled={busy}
-                      onClick={() => void handleDelete(topic.id)}
+                      aria-label={`Marcar ${topic.name} como concluído`}
+                      onChange={() => void handleToggle(topic.id)}
+                      className="size-4 rounded border-input accent-primary"
+                    />
+                    <span
+                      className={cn(
+                        "truncate",
+                        topic.completed && "text-muted-foreground line-through",
+                      )}
                     >
-                      Confirmar exclusão
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 px-2 text-xs"
-                      disabled={busy}
-                      onClick={() => setConfirmDeleteId(null)}
-                    >
-                      Cancelar
-                    </Button>
+                      {topic.name}
+                    </span>
                   </div>
-                ) : (
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    className="size-7"
-                    aria-label={`Excluir ${topic.name}`}
-                    disabled={busy}
-                    onClick={() => setConfirmDeleteId(topic.id)}
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                  </Button>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button asChild size="sm" variant="ghost" className="h-7 px-2 text-xs">
+                      <Link
+                        to={`/foco?topicId=${topic.id}`}
+                        title={`Estudar ${topic.name}`}
+                      >
+                        <Play className="size-3" aria-hidden="true" />
+                        Estudar
+                      </Link>
+                    </Button>
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={showErrors ? "secondary" : "ghost"}
+                      className="h-7 px-2 text-xs"
+                      aria-label={`Caderno de erros: ${topic.name}`}
+                      aria-expanded={showErrors}
+                      onClick={() =>
+                        setExpandedErrorTopicId((prev) => (prev === topic.id ? null : topic.id))
+                      }
+                    >
+                      <BookMarked className="size-3" aria-hidden="true" />
+                      Erros
+                    </Button>
+
+                    {isSafeExternalUrl(topic.externalQuestionsUrl) && (
+                      <a
+                        href={topic.externalQuestionsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Abrir caderno de questões: ${topic.name}`}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent"
+                      >
+                        Caderno
+                        <ExternalLink className="size-3" aria-hidden="true" />
+                      </a>
+                    )}
+
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      className="size-7"
+                      aria-label={`Editar ${topic.name}`}
+                      disabled={busy}
+                      onClick={() => openEditForm(topic)}
+                    >
+                      <Pencil className="size-3.5" aria-hidden="true" />
+                    </Button>
+
+                    {confirmDeleteId === topic.id ? (
+                      <div
+                        role="group"
+                        aria-label="Confirmar exclusão do tópico"
+                        className="flex items-center gap-1"
+                      >
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          className="h-7 px-2 text-xs"
+                          disabled={busy}
+                          onClick={() => void handleDelete(topic.id)}
+                        >
+                          Confirmar exclusão
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-xs"
+                          disabled={busy}
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          Cancelar
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="size-7"
+                        aria-label={`Excluir ${topic.name}`}
+                        disabled={busy}
+                        onClick={() => setConfirmDeleteId(topic.id)}
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {showErrors && (
+                  <TopicErrorNotesPanel topicId={topic.id} topicName={topic.name} />
                 )}
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

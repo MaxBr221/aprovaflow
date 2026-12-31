@@ -3,8 +3,10 @@ package com.aprovaflow.auth;
 import com.aprovaflow.user.AuthProvider;
 import com.aprovaflow.user.PlanType;
 import com.aprovaflow.user.User;
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 public record UserProfileResponse(
@@ -17,6 +19,7 @@ public record UserProfileResponse(
         int weeklyGoalMinutes,
         int currentStreakDays,
         LocalDate lastStudyDate,
+        List<DayOfWeek> restWeekdays,
         Instant createdAt) {
 
     public static UserProfileResponse from(User user) {
@@ -30,6 +33,7 @@ public record UserProfileResponse(
                 user.getWeeklyGoalMinutes(),
                 user.getCurrentStreakDays(),
                 user.getLastStudyDate(),
+                user.getRestWeekdays(),
                 user.getCreatedAt());
     }
 

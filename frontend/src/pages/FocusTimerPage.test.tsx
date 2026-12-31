@@ -90,6 +90,7 @@ function createFocusBackendMock(scenario: MockScenario) {
   const sessionPosts: Array<Record<string, unknown>> = [];
   const sessionPatches: Array<{ id: string; body: Record<string, unknown> }> = [];
   const sessionDeletes: string[] = [];
+  const errorNotePosts: Array<{ topicId: string; body: Record<string, unknown> }> = [];
   const sessionsStore = [...(scenario.initialSessions ?? [])];
   const currentPlanType = scenario.planType ?? "FREE";
 
@@ -300,11 +301,33 @@ function createFocusBackendMock(scenario: MockScenario) {
       });
     }
 
+    const errorNoteCreateMatch = url.match(/^\/api\/v1\/topics\/([^/]+)\/error-notes$/);
+    if (method === "POST" && errorNoteCreateMatch) {
+      const topicId = errorNoteCreateMatch[1];
+      const payload = body as { summary: string; details?: string | null; questionUrl?: string | null };
+      errorNotePosts.push({ topicId, body: payload });
+      return reply(201, {
+        id: `err-note-${errorNotePosts.length}`,
+        topicId,
+        topicName: "Teoria do Crime",
+        subjectId: "sub-penal",
+        subjectName: "Direito Penal",
+        subjectColorHex: "#DC2626",
+        summary: payload.summary,
+        details: payload.details ?? null,
+        questionUrl: payload.questionUrl ?? null,
+        resolved: false,
+        resolvedAt: null,
+        createdAt: "2026-12-31T14:00:00Z",
+        updatedAt: "2026-12-31T14:00:00Z",
+      });
+    }
+
     return reply(404, { detail: `Rota não mapeada: ${method} ${url}` });
   };
 
   apiClient.defaults.adapter = adapter;
-  return { sessionPosts, sessionPatches, sessionDeletes };
+  return { sessionPosts, sessionPatches, sessionDeletes, errorNotePosts };
 }
 
 function renderFocusRoute(route = "/foco") {
@@ -1653,5 +1676,233 @@ describe("Tela Foco / Cronômetro (SES-04)", () => {
       expect(backend.sessionPosts).toHaveLength(1);
     });
     expect(backend.sessionPosts[0].durationSeconds).toBe(3600);
+  }, 15000);
+
+  it("ativa Modo Zen ocultando barra lateral e permite Pausar/Retomar com tecla Espaço", async () => {
+    createFocusBackendMock({
+      plans: [
+        {
+          id: "plan-pf",
+          name: "PF Agente",
+          description: null,
+          examDate: null,
+          active: true,
+          createdAt: "2026-12-26T12:00:00Z",
+          updatedAt: "2026-12-26T12:00:00Z",
+        },
+      ],
+      subjectsByPlan: {
+        "plan-pf": [
+          {
+            id: "sub-penal",
+            planId: "plan-pf",
+            name: "Direito Penal",
+            colorHex: "#DC2626",
+            weight: 3,
+            cycleOrder: 0,
+            createdAt: "2026-12-26T12:00:00Z",
+            updatedAt: "2026-12-26T12:00:00Z",
+          },
+        ],
+      },
+      topicsBySubject: {
+        "sub-penal": [
+          {
+            id: "top-crime",
+            subjectId: "sub-penal",
+            name: "Teoria do Crime",
+            externalQuestionsUrl: null,
+            completed: false,
+            sortOrder: 0,
+            createdAt: "2026-12-26T12:00:00Z",
+            updatedAt: "2026-12-26T12:00:00Z",
+          },
+        ],
+      },
+    });
+
+    renderFocusRoute("/foco");
+    const timerSection = await screen.findByRole("region", {
+      name: /cronômetro da sessão de estudo/i,
+    });
+
+    // Ativa Modo Zen -> oculta seleção lateral de tópicos e marca botão ativo
+    const zenButton = within(timerSection).getByRole("button", { name: /modo zen/i });
+    expect(zenButton).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(zenButton);
+    expect(zenButton).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.queryByRole("region", { name: /seleção de tópico para estudo/i }),
+    ).not.toBeInTheDocument();
+
+    // Inicia sessão e alterna Pause/Retomar usando tecla Espaço
+    fireEvent.click(within(timerSection).getByRole("button", { name: /^iniciar$/i }));
+    expect(within(timerSection).getByRole("button", { name: /^pausar$/i })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: " ", code: "Space" });
+    expect(within(timerSection).getByRole("button", { name: /^retomar$/i })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: " ", code: "Space" });
+    expect(within(timerSection).getByRole("button", { name: /^pausar$/i })).toBeInTheDocument();
+
+    // Desativa Modo Zen
+    fireEvent.click(within(timerSection).getByRole("button", { name: /sair do modo zen/i }));
+    expect(
+      await screen.findByRole("region", { name: /seleção de tópico para estudo/i }),
+    ).toBeInTheDocument();
+  }, 15000);
+
+  it("permite anotar erro ou pegadinha opcional no Caderno de Erros ao salvar sessão no Foco", async () => {
+    const backend = createFocusBackendMock({
+      plans: [
+        {
+          id: "plan-pf",
+          name: "PF Agente",
+          description: null,
+          examDate: null,
+          active: true,
+          createdAt: "2026-12-26T12:00:00Z",
+          updatedAt: "2026-12-26T12:00:00Z",
+        },
+      ],
+      subjectsByPlan: {
+        "plan-pf": [
+          {
+            id: "sub-penal",
+            planId: "plan-pf",
+            name: "Direito Penal",
+            colorHex: "#DC2626",
+            weight: 3,
+            cycleOrder: 0,
+            createdAt: "2026-12-26T12:00:00Z",
+            updatedAt: "2026-12-26T12:00:00Z",
+          },
+        ],
+      },
+      topicsBySubject: {
+        "sub-penal": [
+          {
+            id: "top-crime",
+            subjectId: "sub-penal",
+            name: "Teoria do Crime",
+            externalQuestionsUrl: "https://www.tecconcursos.com.br/s/Q99",
+            completed: false,
+            sortOrder: 0,
+            createdAt: "2026-12-26T12:00:00Z",
+            updatedAt: "2026-12-26T12:00:00Z",
+          },
+        ],
+      },
+    });
+
+    renderFocusRoute("/foco");
+
+    fireEvent.click(await screen.findByRole("button", { name: /^iniciar$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /finalizar/i }));
+
+    const dialog = await screen.findByRole("dialog", { name: /registrar sessão de estudo/i });
+    const noteSummaryInput = within(dialog).getByLabelText(/anotar erro ou pegadinha/i);
+    fireEvent.change(noteSummaryInput, {
+      target: { value: "Não confundir dolo eventual com culpa consciente" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/detalhes do erro/i), {
+      target: { value: "Assunção do risco vs previsão sem aceitação." },
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /registrar sessão$/i }));
+
+    await waitFor(() => {
+      expect(backend.sessionPosts).toHaveLength(1);
+      expect(backend.errorNotePosts).toHaveLength(1);
+    });
+    expect(backend.errorNotePosts[0]).toEqual({
+      topicId: "top-crime",
+      body: {
+        summary: "Não confundir dolo eventual com culpa consciente",
+        details: "Assunção do risco vs previsão sem aceitação.",
+        questionUrl: "https://www.tecconcursos.com.br/s/Q99",
+      },
+    });
+  }, 15000);
+
+  it("permite registrar estudo manual/retroativo sem rodar o cronômetro com duração em horas/minutos", async () => {
+    const backend = createFocusBackendMock({
+      plans: [
+        {
+          id: "plan-pf",
+          name: "PF Agente",
+          description: null,
+          examDate: null,
+          active: true,
+          createdAt: "2026-12-26T12:00:00Z",
+          updatedAt: "2026-12-26T12:00:00Z",
+        },
+      ],
+      subjectsByPlan: {
+        "plan-pf": [
+          {
+            id: "sub-penal",
+            planId: "plan-pf",
+            name: "Direito Penal",
+            colorHex: "#DC2626",
+            weight: 3,
+            cycleOrder: 0,
+            createdAt: "2026-12-26T12:00:00Z",
+            updatedAt: "2026-12-26T12:00:00Z",
+          },
+        ],
+      },
+      topicsBySubject: {
+        "sub-penal": [
+          {
+            id: "top-crime",
+            subjectId: "sub-penal",
+            name: "Teoria do Crime",
+            externalQuestionsUrl: null,
+            completed: false,
+            sortOrder: 0,
+            createdAt: "2026-12-26T12:00:00Z",
+            updatedAt: "2026-12-26T12:00:00Z",
+          },
+        ],
+      },
+    });
+
+    renderFocusRoute("/foco");
+
+    fireEvent.click(await screen.findByRole("button", { name: /registrar estudo manual/i }));
+
+    const dialog = await screen.findByRole("dialog", { name: /registrar estudo manual/i });
+    fireEvent.change(within(dialog).getByLabelText(/^data$/i), {
+      target: { value: "2026-12-27" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/hora de início/i), {
+      target: { value: "14:00" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^horas$/i), {
+      target: { value: "1" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^minutos$/i), {
+      target: { value: "30" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/questões resolvidas/i), {
+      target: { value: "20" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^acertos$/i), {
+      target: { value: "18" },
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /salvar estudo manual/i }));
+
+    await waitFor(() => {
+      expect(backend.sessionPosts).toHaveLength(1);
+    });
+    expect(backend.sessionPosts[0]).toMatchObject({
+      topicId: "top-crime",
+      durationSeconds: 5400,
+      questionsAttempted: 20,
+      questionsCorrect: 18,
+    });
+    expect(String(backend.sessionPosts[0].startedAt)).toContain("2026-12-27");
   }, 15000);
 });

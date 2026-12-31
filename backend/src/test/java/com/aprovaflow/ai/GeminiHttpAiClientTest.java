@@ -158,4 +158,115 @@ class GeminiHttpAiClientTest {
                 .isInstanceOf(ServiceUnavailableException.class)
                 .satisfies(ex -> assertThat(ex.getMessage()).doesNotContain(API_KEY));
     }
+
+    @Test
+    void fallsBackToConfiguredModelOnHttp503OrTimeoutAndLogsSanitizedBody() {
+        AiProperties withFallback = AiTestFixtures.defaultPropertiesWithFallback(
+                true, API_KEY, "gemini-3.5-flash-lite");
+
+        RestClient.Builder builder = RestClient.builder().baseUrl(withFallback.apiBaseUrl());
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/interactions"))
+                .andExpect(jsonPath("$.model").value("gemini-3.8-flash"))
+                .andRespond(withServiceUnavailable()
+                        .body("{\"error\":{\"message\":\"gemini-3.8-flash overloaded\"}}")
+                        .contentType(MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/interactions"))
+                .andExpect(jsonPath("$.model").value("gemini-3.5-flash-lite"))
+                .andRespond(withSuccess(
+                        """
+                        {
+                          "id": "int_fallback_1",
+                          "status": "completed",
+                          "steps": [
+                            {
+                              "type": "model_output",
+                              "content": [
+                                { "type": "text", "text": "{\\"ok\\":true}" }
+                              ]
+                            }
+                          ]
+                        }
+                        """,
+                        MediaType.APPLICATION_JSON));
+
+        GeminiHttpAiClient client = new GeminiHttpAiClient(builder.build(), withFallback, objectMapper);
+        AiGenerationResult result = client.generate(
+                "gemini-3.8-flash",
+                new AiGenerationRequest("prompt fallback", null, Map.of()));
+
+        server.verify();
+        assertThat(result.text()).isEqualTo("{\"ok\":true}");
+
+        // Também faz fallback em caso de SocketTimeoutException na primeira tentativa
+        java.util.concurrent.atomic.AtomicInteger attempt = new java.util.concurrent.atomic.AtomicInteger();
+        RestClient.Builder timeoutThenOkBuilder = RestClient.builder()
+                .baseUrl(withFallback.apiBaseUrl())
+                .requestFactory((uri, httpMethod) -> {
+                    if (attempt.getAndIncrement() == 0) {
+                        throw new SocketTimeoutException("Read timed out " + API_KEY);
+                    }
+                    throw new SocketTimeoutException("Fallback timeout " + API_KEY);
+                });
+        GeminiHttpAiClient timeoutClient =
+                new GeminiHttpAiClient(timeoutThenOkBuilder.build(), withFallback, objectMapper);
+        assertThatThrownBy(() -> timeoutClient.generate(
+                "gemini-3.8-flash",
+                new AiGenerationRequest("prompt timeout", null, Map.of())))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .satisfies(ex -> assertThat(ex.getMessage()).doesNotContain(API_KEY));
+        assertThat(attempt.get()).isEqualTo(2);
+    }
+
+    @Test
+    void sendsMultimodalInputArrayWhenImageIsAttached() {
+        AiProperties properties = AiTestFixtures.defaultProperties(true, API_KEY);
+        RestClient.Builder builder = RestClient.builder().baseUrl(properties.apiBaseUrl());
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        String sampleBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+        server.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/interactions"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.model").value("gemini-3.8-flash"))
+                .andExpect(jsonPath("$.input[0].type").value("text"))
+                .andExpect(jsonPath("$.input[0].text").value("Gere flashcards da questão"))
+                .andExpect(jsonPath("$.input[1].type").value("image"))
+                .andExpect(jsonPath("$.input[1].data").value(sampleBase64))
+                .andExpect(jsonPath("$.input[1].mime_type").value("image/png"))
+                .andRespond(withSuccess(
+                        """
+                        {
+                          "id": "int_img_001",
+                          "status": "completed",
+                          "steps": [
+                            {
+                              "type": "model_output",
+                              "content": [
+                                { "type": "text", "text": "{\\"cards\\":[]}" }
+                              ]
+                            }
+                          ],
+                          "usage": {
+                            "total_input_tokens": 310,
+                            "total_output_tokens": 55,
+                            "total_tokens": 365
+                          }
+                        }
+                        """,
+                        MediaType.APPLICATION_JSON));
+
+        GeminiHttpAiClient client = new GeminiHttpAiClient(builder.build(), properties, objectMapper);
+        AiGenerationResult result = client.generate(
+                "gemini-3.8-flash",
+                new AiGenerationRequest(
+                        "Gere flashcards da questão",
+                        "Responda JSON.",
+                        Map.of("type", "object"),
+                        sampleBase64,
+                        "image/png"));
+
+        server.verify();
+        assertThat(result.text()).isEqualTo("{\"cards\":[]}");
+        assertThat(result.totalTokens()).isEqualTo(365);
+    }
 }

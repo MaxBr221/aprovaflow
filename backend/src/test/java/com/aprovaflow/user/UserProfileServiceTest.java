@@ -11,8 +11,10 @@ import com.aprovaflow.auth.UserProfileResponse;
 import com.aprovaflow.common.exception.BusinessRuleException;
 import com.aprovaflow.common.exception.UnauthorizedException;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
@@ -87,5 +89,36 @@ class UserProfileServiceTest {
                 .isInstanceOf(UnauthorizedException.class);
 
         verify(userRepository, never()).delete(user);
+    }
+
+    @Test
+    void updatesAndClearsUpToTwoRestWeekdaysInProfile() {
+        User user = User.createLocal("Maria", "maria@example.com", BCRYPT_HASH, CREATED_AT);
+        when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+
+        UserProfileResponse withWeekend = service.updateProfile(
+                user.getId(),
+                new UpdateUserProfileRequest(
+                        null, null, List.of(DayOfWeek.SUNDAY, DayOfWeek.SATURDAY)));
+
+        assertThat(withWeekend.restWeekdays())
+                .containsExactly(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY);
+        assertThat(user.getRestWeekdays())
+                .containsExactly(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY);
+
+        assertThatThrownBy(() -> service.updateProfile(
+                user.getId(),
+                new UpdateUserProfileRequest(
+                        null,
+                        null,
+                        List.of(DayOfWeek.FRIDAY, DayOfWeek.SATURDAY, DayOfWeek.SUNDAY))))
+                .isInstanceOf(BusinessRuleException.class);
+
+        UserProfileResponse cleared = service.updateProfile(
+                user.getId(),
+                new UpdateUserProfileRequest(null, null, List.of()));
+
+        assertThat(cleared.restWeekdays()).isEmpty();
+        assertThat(user.getRestWeekdays()).isEmpty();
     }
 }

@@ -498,4 +498,30 @@ class StudySessionServiceTest {
                 .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("7 dias");
     }
+
+    @Test
+    void preservesLatestStreakAndChronologicalReviewScheduleWhenRecordingRetroactiveManualSession() {
+        Instant day26 = Instant.parse("2026-12-26T15:00:00Z");
+        Instant day27 = Instant.parse("2026-12-27T15:00:00Z");
+        Instant day28 = Instant.parse("2026-12-28T15:00:00Z");
+
+        service.record(
+                studentA.getId(),
+                new RecordStudySessionRequest(topicA.getId(), StudyType.QUESTIONS, 1800, 10, 8, day26.minusSeconds(1800), day26));
+        RecordedStudySessionResponse onDay28 = service.record(
+                studentA.getId(),
+                new RecordStudySessionRequest(topicA.getId(), StudyType.QUESTIONS, 1800, 10, 9, day28.minusSeconds(1800), day28));
+        assertThat(onDay28.currentStreakDays()).isEqualTo(1);
+        assertThat(onDay28.reviewSchedule().status()).isEqualTo(ReviewStatus.MASTERED);
+
+        // Registra manualmente sessão esquecida no dia 27/12 com baixa pontuação (30%) ->
+        // preserva streak existente (1) e mantém a revisão mais recente (28/12 = MASTERED)
+        RecordedStudySessionResponse retroactiveDay27 = service.record(
+                studentA.getId(),
+                new RecordStudySessionRequest(topicA.getId(), StudyType.QUESTIONS, 1800, 10, 3, day27.minusSeconds(1800), day27));
+
+        assertThat(retroactiveDay27.currentStreakDays()).isEqualTo(1);
+        assertThat(retroactiveDay27.lastStudyDate()).isEqualTo(LocalDate.of(2026, 12, 28));
+        assertThat(retroactiveDay27.reviewSchedule().status()).isEqualTo(ReviewStatus.MASTERED);
+    }
 }

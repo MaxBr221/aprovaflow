@@ -16,6 +16,7 @@ import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class DashboardTodayService {
 
     private static final String USER_NOT_FOUND = "Estudante não encontrado.";
+    private static final int ESTIMATED_MINUTES_PER_TOPIC = 90;
 
     private final UserRepository userRepository;
     private final StudyPlanRepository studyPlanRepository;
@@ -83,11 +85,18 @@ public class DashboardTodayService {
                     dueReviewsCount,
                     weeklyStudiedMinutes,
                     student.getWeeklyGoalMinutes(),
-                    student.getCurrentStreakDays());
+                    student.getCurrentStreakDays(),
+                    null);
         }
 
         StudyPlan plan = activePlan.get();
-        NextCycleTopicResponse nextTopic = resolveNextCycleTopic(currentUserId, plan.getId());
+        List<Topic> pendingTopics = topicRepository.findPendingByPlanIdAndUserId(plan.getId(), currentUserId);
+        NextCycleTopicResponse nextTopic = resolveNextCycleTopic(currentUserId, plan.getId(), pendingTopics);
+        ExamProjectionResponse examProjection = buildExamProjection(
+                todayUtc,
+                plan,
+                student.getWeeklyGoalMinutes(),
+                pendingTopics.size());
         return new DashboardTodayResponse(
                 true,
                 plan.getId(),
@@ -96,17 +105,124 @@ public class DashboardTodayService {
                 dueReviewsCount,
                 weeklyStudiedMinutes,
                 student.getWeeklyGoalMinutes(),
-                student.getCurrentStreakDays());
+                student.getCurrentStreakDays(),
+                examProjection);
     }
 
-    private NextCycleTopicResponse resolveNextCycleTopic(UUID currentUserId, UUID planId) {
+    private ExamProjectionResponse buildExamProjection(
+            LocalDate todayUtc,
+            StudyPlan plan,
+            int weeklyGoalMinutes,
+            long pendingCount) {
+        long totalCount = Math.max(
+                topicRepository.countTotalByPlanIdAndUserId(plan.getId(), plan.getUserId()),
+                pendingCount);
+        long completedCount = Math.max(0L, totalCount - pendingCount);
+        long completionPct = totalCount == 0L ? 0L : Math.round((completedCount * 100.0) / totalCount);
+
+        LocalDate examDate = plan.getExamDate();
+        Long daysUntilExam = examDate != null ? ChronoUnit.DAYS.between(todayUtc, examDate) : null;
+
+        if (totalCount == 0L) {
+            return new ExamProjectionResponse(
+                    examDate,
+                    daysUntilExam,
+                    0L,
+                    0L,
+                    0L,
+                    0L,
+                    null,
+                    null,
+                    null,
+                    "NO_TOPICS");
+        }
+
+        if (pendingCount == 0L) {
+            return new ExamProjectionResponse(
+                    examDate,
+                    daysUntilExam,
+                    totalCount,
+                    completedCount,
+                    0L,
+                    100L,
+                    0,
+                    todayUtc,
+                    0,
+                    "COMPLETED");
+        }
+
+        int safeWeeklyGoal = Math.max(60, weeklyGoalMinutes);
+        long remainingMinutes = pendingCount * ESTIMATED_MINUTES_PER_TOPIC;
+        int estimatedDays = (int) Math.max(1L, (long) Math.ceil((remainingMinutes * 7.0) / safeWeeklyGoal));
+        LocalDate projectedDate = todayUtc.plusDays(estimatedDays);
+
+        if (examDate == null || daysUntilExam == null) {
+            return new ExamProjectionResponse(
+                    null,
+                    null,
+                    totalCount,
+                    completedCount,
+                    pendingCount,
+                    completionPct,
+                    estimatedDays,
+                    projectedDate,
+                    null,
+                    "NO_EXAM_DATE");
+        }
+
+        if (daysUntilExam < 0L) {
+            return new ExamProjectionResponse(
+                    examDate,
+                    daysUntilExam,
+                    totalCount,
+                    completedCount,
+                    pendingCount,
+                    completionPct,
+                    estimatedDays,
+                    projectedDate,
+                    null,
+                    "EXAM_PASSED");
+        }
+
+        if (daysUntilExam == 0L) {
+            return new ExamProjectionResponse(
+                    examDate,
+                    0L,
+                    totalCount,
+                    completedCount,
+                    pendingCount,
+                    completionPct,
+                    estimatedDays,
+                    projectedDate,
+                    null,
+                    "EXAM_TODAY");
+        }
+
+        int requiredWeekly = (int) Math.ceil((remainingMinutes * 7.0) / daysUntilExam);
+        String paceStatus = !projectedDate.isAfter(examDate) ? "ON_TRACK" : "BEHIND";
+        return new ExamProjectionResponse(
+                examDate,
+                daysUntilExam,
+                totalCount,
+                completedCount,
+                pendingCount,
+                completionPct,
+                estimatedDays,
+                projectedDate,
+                requiredWeekly,
+                paceStatus);
+    }
+
+    private NextCycleTopicResponse resolveNextCycleTopic(
+            UUID currentUserId,
+            UUID planId,
+            List<Topic> pendingTopics) {
         List<Subject> subjects = subjectRepository
                 .findAllByPlanIdAndUserIdOrderByCycleOrderAscIdAsc(planId, currentUserId);
         if (subjects.isEmpty()) {
             return null;
         }
 
-        List<Topic> pendingTopics = topicRepository.findPendingByPlanIdAndUserId(planId, currentUserId);
         if (pendingTopics.isEmpty()) {
             return null;
         }
