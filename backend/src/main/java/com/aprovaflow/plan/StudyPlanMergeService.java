@@ -3,26 +3,21 @@ package com.aprovaflow.plan;
 import com.aprovaflow.auth.UserOwnedResources;
 import com.aprovaflow.common.exception.BusinessRuleException;
 import com.aprovaflow.user.PlanLimitsPolicy;
-import java.text.Normalizer;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class StudyPlanMergeService {
 
-    private static final Pattern DIACRITICS_PATTERN = Pattern.compile("\\p{M}+");
-    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
     private static final String PLAN_NOT_FOUND = "Edital não encontrado.";
 
     private final StudyPlanRepository studyPlanRepository;
@@ -69,7 +64,7 @@ public class StudyPlanMergeService {
             totalInputSubjects += planSubjects.size();
 
             for (Subject sourceSubject : planSubjects) {
-                String subjectKey = normalizeComparisonKey(sourceSubject.getName());
+                String subjectKey = PlanTextNormalizer.comparisonKey(sourceSubject.getName());
                 SubjectAccumulator subjectBucket = unifiedSubjects.computeIfAbsent(
                         subjectKey,
                         ignored -> new SubjectAccumulator(
@@ -84,7 +79,7 @@ public class StudyPlanMergeService {
                 totalInputTopics += subjectTopics.size();
 
                 for (Topic sourceTopic : subjectTopics) {
-                    String topicKey = normalizeComparisonKey(sourceTopic.getName());
+                    String topicKey = PlanTextNormalizer.comparisonKey(sourceTopic.getName());
                     TopicAccumulator topicBucket = subjectBucket.topics.computeIfAbsent(
                             topicKey,
                             ignored -> new TopicAccumulator(
@@ -99,71 +94,44 @@ public class StudyPlanMergeService {
         }
 
         Instant now = clock.instant();
-        boolean shouldActivate = resolveActivation(currentUserId, request.activate(), now);
+        boolean shouldActivate = StudyPlanBatchWriter.resolveActivation(
+                studyPlanRepository,
+                currentUserId,
+                request.activate(),
+                now);
 
-        StudyPlan mergedPlan = studyPlanRepository.saveAndFlush(StudyPlan.create(
+        List<StudyPlanBatchWriter.SubjectDraft> subjectDrafts = unifiedSubjects.values().stream()
+                .map(bucket -> new StudyPlanBatchWriter.SubjectDraft(
+                        bucket.name,
+                        bucket.colorHex,
+                        bucket.weight,
+                        bucket.topics.values().stream()
+                                .map(topic -> new StudyPlanBatchWriter.TopicDraft(
+                                        topic.name,
+                                        topic.externalQuestionsUrl,
+                                        topic.completed))
+                                .toList()))
+                .toList();
+
+        StudyPlanBatchWriter.BatchWriteResult result = StudyPlanBatchWriter.savePlanWithSubjectsAndTopics(
+                studyPlanRepository,
+                subjectRepository,
+                topicRepository,
                 currentUserId,
                 request.name(),
                 request.description(),
                 request.examDate(),
                 shouldActivate,
-                now));
-
-        List<Subject> subjectsToSave = new ArrayList<>(unifiedSubjects.size());
-        List<SubjectAccumulator> orderedBuckets = new ArrayList<>(unifiedSubjects.values());
-        for (int i = 0; i < orderedBuckets.size(); i++) {
-            SubjectAccumulator bucket = orderedBuckets.get(i);
-            subjectsToSave.add(Subject.create(
-                    mergedPlan.getId(),
-                    currentUserId,
-                    bucket.name,
-                    bucket.colorHex,
-                    bucket.weight,
-                    i,
-                    now));
-        }
-        List<Subject> savedSubjects = subjectRepository.saveAllAndFlush(subjectsToSave);
-
-        List<Topic> topicsToSave = new ArrayList<>();
-        for (int i = 0; i < savedSubjects.size(); i++) {
-            Subject savedSubject = savedSubjects.get(i);
-            List<TopicAccumulator> topicBuckets = new ArrayList<>(orderedBuckets.get(i).topics.values());
-            for (int j = 0; j < topicBuckets.size(); j++) {
-                TopicAccumulator topicBucket = topicBuckets.get(j);
-                Topic created = Topic.create(
-                        savedSubject.getId(),
-                        currentUserId,
-                        topicBucket.name,
-                        topicBucket.externalQuestionsUrl,
-                        j,
-                        now);
-                if (topicBucket.completed) {
-                    created.toggleCompleted(now);
-                }
-                topicsToSave.add(created);
-            }
-        }
-        topicRepository.saveAllAndFlush(topicsToSave);
+                subjectDrafts,
+                now);
 
         return new MergeStudyPlansResponse(
-                StudyPlanResponse.from(mergedPlan),
+                StudyPlanResponse.from(result.plan()),
                 sourcePlans.size(),
-                savedSubjects.size(),
-                topicsToSave.size(),
-                totalInputSubjects - savedSubjects.size(),
-                totalInputTopics - topicsToSave.size());
-    }
-
-    private boolean resolveActivation(UUID currentUserId, boolean requestedActivate, Instant now) {
-        if (requestedActivate) {
-            studyPlanRepository.findByUserIdAndActiveTrue(currentUserId)
-                    .ifPresent(current -> {
-                        current.deactivate(now);
-                        studyPlanRepository.saveAndFlush(current);
-                    });
-            return true;
-        }
-        return !studyPlanRepository.existsByUserIdAndActiveTrue(currentUserId);
+                result.subjectsCount(),
+                result.topicsCount(),
+                totalInputSubjects - result.subjectsCount(),
+                totalInputTopics - result.topicsCount());
     }
 
     private static List<UUID> validateSourcePlanIds(List<UUID> rawIds) {
@@ -180,16 +148,6 @@ public class StudyPlanMergeService {
             }
         }
         return rawIds;
-    }
-
-    static String normalizeComparisonKey(String rawName) {
-        if (rawName == null) {
-            return "";
-        }
-        String decomposed = Normalizer.normalize(rawName.trim(), Normalizer.Form.NFD);
-        String withoutDiacritics = DIACRITICS_PATTERN.matcher(decomposed).replaceAll("");
-        String collapsed = WHITESPACE_PATTERN.matcher(withoutDiacritics).replaceAll(" ").trim();
-        return collapsed.toLowerCase(Locale.ROOT);
     }
 
     private static final class SubjectAccumulator {

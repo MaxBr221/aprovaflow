@@ -35,3 +35,7 @@ _Avoid_: Lembrete manual, revisão aleatória
 **Ofensiva**:
 Contagem de dias consecutivos em que o **Estudante** registrou ao menos uma **Sessão de Estudo**.
 _Avoid_: Combo, pontuação
+
+**Simulado**:
+Avaliação completa realizada por um **Estudante** e vinculada a um **Edital**, com data de aplicação, critério de pontuação e contagem de acertos, erros e em branco para apuração determinística de nota bruta e líquida.
+_Avoid_: Prova avulsa, miniteste, bateria de questões

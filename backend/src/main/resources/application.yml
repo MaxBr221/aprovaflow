@@ -4,6 +4,10 @@ server:
 spring:
   application:
     name: aprovaflow-backend
+  servlet:
+    multipart:
+      max-file-size: ${AI_PDF_MAX_FILE_SIZE:10MB}
+      max-request-size: ${AI_PDF_MAX_REQUEST_SIZE:12MB}
   mvc:
     problemdetails:
       enabled: true
@@ -38,6 +42,25 @@ aprovaflow:
   security:
     cors:
       allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+    rate-limit:
+      enabled: ${RATE_LIMIT_ENABLED:true}
+      trust-proxy-headers: ${TRUST_PROXY_HEADERS:false}
+      max-buckets: ${RATE_LIMIT_MAX_BUCKETS:10000}
+      auth-login:
+        capacity: ${RATE_LIMIT_AUTH_LOGIN_CAPACITY:15}
+        refill-period: ${RATE_LIMIT_AUTH_LOGIN_PERIOD:1m}
+      auth-sensitive-write:
+        capacity: ${RATE_LIMIT_AUTH_WRITE_CAPACITY:10}
+        refill-period: ${RATE_LIMIT_AUTH_WRITE_PERIOD:1m}
+      billing-webhook:
+        capacity: ${RATE_LIMIT_BILLING_WEBHOOK_CAPACITY:60}
+        refill-period: ${RATE_LIMIT_BILLING_WEBHOOK_PERIOD:1m}
+      billing-checkout:
+        capacity: ${RATE_LIMIT_BILLING_CHECKOUT_CAPACITY:10}
+        refill-period: ${RATE_LIMIT_BILLING_CHECKOUT_PERIOD:1m}
+      ai:
+        capacity: ${RATE_LIMIT_AI_CAPACITY:10}
+        refill-period: ${RATE_LIMIT_AI_PERIOD:1m}
   auth:
     jwt:
       secret: ${JWT_SECRET}
@@ -46,6 +69,19 @@ aprovaflow:
     google:
       client-id: ${GOOGLE_CLIENT_ID:}
       jwk-set-uri: ${GOOGLE_JWK_SET_URI:https://www.googleapis.com/oauth2/v3/certs}
+    tokens:
+      email-verification-ttl: ${AUTH_EMAIL_VERIFICATION_TTL:24h}
+      password-reset-ttl: ${AUTH_PASSWORD_RESET_TTL:1h}
+  mail:
+    enabled: ${MAIL_ENABLED:false}
+    from: ${MAIL_FROM:no-reply@aprovaflow.local}
+    frontend-base-url: ${APP_FRONTEND_URL:http://localhost:5173}
+    smtp-host: ${SMTP_HOST:}
+    smtp-port: ${SMTP_PORT:587}
+    smtp-username: ${SMTP_USERNAME:}
+    smtp-password: ${SMTP_PASSWORD:}
+    smtp-auth: ${SMTP_AUTH:true}
+    smtp-starttls: ${SMTP_STARTTLS:true}
   billing:
     stripe:
       secret-key: ${STRIPE_SECRET_KEY:}
@@ -55,3 +91,16 @@ aprovaflow:
       checkout-success-url: ${STRIPE_CHECKOUT_SUCCESS_URL:http://localhost:5173/editais?checkout=success}
       checkout-cancel-url: ${STRIPE_CHECKOUT_CANCEL_URL:http://localhost:5173/editais?checkout=cancel}
       webhook-tolerance-seconds: ${STRIPE_WEBHOOK_TOLERANCE_SECONDS:300}
+  ai:
+    enabled: ${AI_ENABLED:false}
+    api-key: ${AI_API_KEY:}
+    api-base-url: ${AI_API_BASE_URL:https://generativelanguage.googleapis.com}
+    api-revision: ${AI_API_REVISION:2026-05-20}
+    free-model: ${AI_FREE_MODEL:gemini-3.5-flash-lite}
+    pro-model: ${AI_PRO_MODEL:gemini-3.8-flash}
+    timeout: ${AI_TIMEOUT:30s}
+    pending-reservation-ttl: ${AI_PENDING_RESERVATION_TTL:2m}
+    free-monthly-extractions: ${AI_FREE_MONTHLY_EXTRACTIONS:1}
+    free-monthly-analyses: ${AI_FREE_MONTHLY_ANALYSES:3}
+    pro-monthly-extractions: ${AI_PRO_MONTHLY_EXTRACTIONS:20}
+    pro-monthly-analyses: ${AI_PRO_MONTHLY_ANALYSES:60}

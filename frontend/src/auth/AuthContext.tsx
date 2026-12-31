@@ -35,6 +35,7 @@ export interface AuthContextValue {
   register: (name: string, email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   updateStudyStreak: (currentStreakDays: number, lastStudyDate: string | null) => void;
+  markEmailVerified: () => void;
   logout: () => void;
 }
 
@@ -57,6 +58,7 @@ export function AuthProvider({
   );
   const [user, setUser] = useState<UserProfile | null>(null);
   const sessionVersionRef = useRef(0);
+  const emailVerifiedOverrideRef = useRef(false);
 
   const resolvedGoogleClientId =
     googleClientId !== undefined ? googleClientId : getGoogleClientId();
@@ -64,6 +66,7 @@ export function AuthProvider({
 
   const resetSession = useCallback(() => {
     sessionVersionRef.current += 1;
+    emailVerifiedOverrideRef.current = false;
     clearStoredAccessToken();
     setUser(null);
     setStatus("unauthenticated");
@@ -72,6 +75,7 @@ export function AuthProvider({
   useEffect(() => {
     return onUnauthorized(() => {
       sessionVersionRef.current += 1;
+      emailVerifiedOverrideRef.current = false;
       setUser(null);
       setStatus("unauthenticated");
     });
@@ -99,7 +103,10 @@ export function AuthProvider({
           resetSession();
           return;
         }
-        setUser(response.data);
+        const profile = emailVerifiedOverrideRef.current
+          ? { ...response.data, emailVerified: true }
+          : response.data;
+        setUser(profile);
         setStatus("authenticated");
       })
       .catch(() => {
@@ -121,6 +128,7 @@ export function AuthProvider({
         throw new UserFacingAuthError("Resposta de autenticação inválida do servidor.");
       }
       sessionVersionRef.current += 1;
+      emailVerifiedOverrideRef.current = false;
       setStoredAccessToken(payload.accessToken);
       setUser(payload.user);
       setStatus("authenticated");
@@ -189,6 +197,18 @@ export function AuthProvider({
     [],
   );
 
+  const markEmailVerified = useCallback(() => {
+    emailVerifiedOverrideRef.current = true;
+    setUser((previous) =>
+      previous
+        ? {
+            ...previous,
+            emailVerified: true,
+          }
+        : null,
+    );
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
@@ -197,9 +217,19 @@ export function AuthProvider({
       register,
       signInWithGoogle,
       updateStudyStreak,
+      markEmailVerified,
       logout: resetSession,
     }),
-    [login, register, resetSession, signInWithGoogle, status, updateStudyStreak, user],
+    [
+      login,
+      markEmailVerified,
+      register,
+      resetSession,
+      signInWithGoogle,
+      status,
+      updateStudyStreak,
+      user,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

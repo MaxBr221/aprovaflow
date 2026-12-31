@@ -6,11 +6,30 @@ export interface UserProfile {
   name: string;
   email: string;
   authProvider: AuthProviderType;
+  emailVerified?: boolean;
   planType: PlanType;
   weeklyGoalMinutes: number;
   currentStreakDays: number;
   lastStudyDate: string | null;
   createdAt: string;
+}
+
+export interface VerifyEmailResponse {
+  message: string;
+  emailVerified: boolean;
+}
+
+export interface AuthActionMessageResponse {
+  message: string;
+}
+
+export interface ForgotPasswordPayload {
+  email: string;
+}
+
+export interface ResetPasswordPayload {
+  token: string;
+  newPassword: string;
 }
 
 export interface PlanEntitlements {
@@ -40,6 +59,7 @@ export function isUserProfile(value: unknown): value is UserProfile {
     typeof candidate.name === "string" &&
     typeof candidate.email === "string" &&
     (candidate.authProvider === "LOCAL" || candidate.authProvider === "GOOGLE") &&
+    (!("emailVerified" in candidate) || typeof candidate.emailVerified === "boolean") &&
     (candidate.planType === "FREE" || candidate.planType === "PRO") &&
     typeof candidate.weeklyGoalMinutes === "number" &&
     typeof candidate.currentStreakDays === "number" &&

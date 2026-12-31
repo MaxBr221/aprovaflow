@@ -4,12 +4,16 @@ import {
   CalendarCheck2,
   Flame,
   LogOut,
+  MailWarning,
   RefreshCw,
   Timer,
 } from "lucide-react";
+import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { resendVerification } from "@/auth/authApi";
 import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
+import { extractApiErrorMessage } from "@/lib/api";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { useOptionalFocusTimer } from "@/study/FocusTimerContext";
@@ -22,6 +26,65 @@ const NAV_ITEMS = [
   { to: "/revisoes", label: "Revisões", icon: RefreshCw, end: false },
   { to: "/desempenho", label: "Desempenho", icon: BarChart3, end: false },
 ] as const;
+
+function EmailVerificationBanner({ email }: { email: string }) {
+  const [isSending, setIsSending] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  async function handleResend() {
+    setIsSending(true);
+    setFeedback(null);
+    setErrorMessage(null);
+    try {
+      const response = await resendVerification();
+      setFeedback(response.message);
+    } catch (error) {
+      setErrorMessage(
+        extractApiErrorMessage(error, "Não foi possível reenviar a verificação agora."),
+      );
+    } finally {
+      setIsSending(false);
+    }
+  }
+
+  return (
+    <div
+      role="region"
+      aria-label="Confirmação de e-mail"
+      className="mb-6 flex flex-col gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+    >
+      <div className="flex items-start gap-2.5">
+        <MailWarning className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden="true" />
+        <div className="space-y-1">
+          <p className="font-medium text-foreground">
+            Confirme seu e-mail ({email}) para proteger seu cadastro e liberar recursos futuros.
+          </p>
+          {feedback && (
+            <p role="status" className="text-xs text-emerald-700 dark:text-emerald-400">
+              {feedback}
+            </p>
+          )}
+          {errorMessage && (
+            <p role="alert" className="text-xs text-destructive">
+              {errorMessage}
+            </p>
+          )}
+        </div>
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="shrink-0"
+        disabled={isSending}
+        onClick={handleResend}
+      >
+        {isSending ? "Enviando..." : "Reenviar verificação"}
+      </Button>
+    </div>
+  );
+}
 
 export function AppShell() {
   const { user, logout } = useAuth();
@@ -107,6 +170,9 @@ export function AppShell() {
         </aside>
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
+          {user && user.emailVerified === false && (
+            <EmailVerificationBanner email={user.email} />
+          )}
           <Outlet />
         </main>
       </div>
@@ -151,6 +217,9 @@ export function AppShell() {
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-24">
+        {user && user.emailVerified === false && (
+          <EmailVerificationBanner email={user.email} />
+        )}
         <Outlet />
       </main>
 

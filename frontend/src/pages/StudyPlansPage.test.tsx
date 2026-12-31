@@ -57,11 +57,18 @@ function createMockPlansBackend(initial?: {
   subjects?: MockSubject[];
   topics?: MockTopic[];
   planType?: "FREE" | "PRO";
+  emailVerified?: boolean;
+  aiConfigured?: boolean;
+  extractionRemaining?: number;
 }) {
   const plans: MockPlan[] = [...(initial?.plans ?? [])];
   const subjects: MockSubject[] = [...(initial?.subjects ?? [])];
   const topics: MockTopic[] = [...(initial?.topics ?? [])];
   const planType = initial?.planType ?? "PRO";
+  const emailVerified = initial?.emailVerified ?? true;
+  const aiConfigured = initial?.aiConfigured ?? true;
+  const extractionLimit = planType === "PRO" ? 20 : 1;
+  let extractionRemaining = initial?.extractionRemaining ?? extractionLimit;
   const requests: Array<{ method: string; url: string; body: unknown }> = [];
   let seq = 1;
 
@@ -94,7 +101,121 @@ function createMockPlansBackend(initial?: {
     };
 
     if (method === "GET" && url === "/api/v1/auth/me") {
-      return reply(200, { ...SAMPLE_USER, planType });
+      return reply(200, { ...SAMPLE_USER, planType, emailVerified });
+    }
+
+    if (method === "GET" && url === "/api/v1/ai/quota") {
+      const used = Math.max(0, extractionLimit - extractionRemaining);
+      return reply(200, {
+        planType,
+        emailVerified,
+        aiConfigured,
+        usageMonth: "2026-12",
+        resetsAt: "2027-01-01T00:00:00Z",
+        modelTier: planType === "PRO" ? "STANDARD" : "ECONOMIC",
+        modelName: planType === "PRO" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite",
+        editalExtraction: {
+          used,
+          limit: extractionLimit,
+          remaining: extractionRemaining,
+        },
+        analysis: {
+          used: 0,
+          limit: planType === "PRO" ? 60 : 3,
+          remaining: planType === "PRO" ? 60 : 3,
+        },
+      });
+    }
+
+    if (method === "POST" && url === "/api/v1/plans/ai-extract") {
+      const isMultipart = body instanceof FormData;
+      extractionRemaining = Math.max(0, extractionRemaining - 1);
+      return reply(200, {
+        usageLogId: "log-ai-1",
+        modelTier: planType === "PRO" ? "STANDARD" : "ECONOMIC",
+        modelName: planType === "PRO" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite",
+        sourceType: isMultipart ? "PDF" : "TEXT",
+        extractedCharacters: 260,
+        suggestedPlanName: isMultipart ? "Edital PDF Polícia Civil" : "TRF — Analista extraído",
+        suggestedDescription: "Rascunho gerado por IA",
+        suggestedExamDate: "2027-07-18",
+        subjects: [
+          {
+            name: "Língua Portuguesa",
+            colorHex: "#2563EB",
+            weight: 3,
+            topics: ["Interpretação de Textos", "Crase"],
+          },
+          {
+            name: "Direito Administrativo",
+            colorHex: "#7C3AED",
+            weight: 2,
+            topics: ["Atos Administrativos"],
+          },
+        ],
+      });
+    }
+
+    if (method === "POST" && url === "/api/v1/plans/import") {
+      const payload = body as {
+        name: string;
+        description: string | null;
+        examDate: string | null;
+        activate: boolean;
+        subjects: Array<{
+          name: string;
+          colorHex: string;
+          weight: number;
+          topics: Array<{ name: string; externalQuestionsUrl: string | null }>;
+        }>;
+      };
+      if (payload.activate) {
+        plans.forEach((p) => {
+          p.active = false;
+        });
+      }
+      const createdPlan: MockPlan = {
+        id: nextId("plan"),
+        name: payload.name.trim(),
+        description: payload.description?.trim() || null,
+        examDate: payload.examDate || null,
+        active: payload.activate || plans.every((p) => !p.active),
+        createdAt: nowIso(),
+        updatedAt: nowIso(),
+      };
+      plans.push(createdPlan);
+      let importedTopicsCount = 0;
+      payload.subjects.forEach((subjectItem, sIdx) => {
+        const subId = nextId("sub");
+        subjects.push({
+          id: subId,
+          planId: createdPlan.id,
+          name: subjectItem.name.trim(),
+          colorHex: subjectItem.colorHex,
+          weight: subjectItem.weight,
+          cycleOrder: sIdx,
+          createdAt: nowIso(),
+          updatedAt: nowIso(),
+        });
+        subjectItem.topics.forEach((topicItem, tIdx) => {
+          importedTopicsCount++;
+          topics.push({
+            id: nextId("top"),
+            subjectId: subId,
+            name: topicItem.name.trim(),
+            externalQuestionsUrl: topicItem.externalQuestionsUrl,
+            completed: false,
+            sortOrder: tIdx,
+            createdAt: nowIso(),
+            updatedAt: nowIso(),
+          });
+        });
+      });
+      return reply(201, {
+        plan: createdPlan,
+        subjectsCount: payload.subjects.length,
+        topicsCount: importedTopicsCount,
+      });
     }
 
     if (method === "GET" && url === "/api/v1/users/me/entitlements") {
@@ -854,5 +975,139 @@ describe("Tela Meus Editais e Ciclo (EDT-06)", () => {
         (r) => r.method === "POST" && r.url === "/api/v1/billing/checkout",
       ),
     ).toBe(true);
+  }, 15000);
+
+  it("extrai rascunho de texto ou PDF por IA, permite revisar matérias/pesos/tópicos e importa em /editais", async () => {
+    const backend = createMockPlansBackend({
+      planType: "FREE",
+      emailVerified: true,
+      extractionRemaining: 1,
+    });
+
+    renderEditaisPage();
+
+    expect(
+      await screen.findByText(/você ainda não possui editais cadastrados/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /extrair edital com ia/i }));
+
+    const extractorPanel = await screen.findByRole("region", {
+      name: /extrator de edital por ia/i,
+    });
+    expect(within(extractorPanel).getByText(/1 restante este mês/i)).toBeInTheDocument();
+
+    // Extrai a partir do texto colado
+    fireEvent.click(within(extractorPanel).getByRole("button", { name: /colar texto/i }));
+    fireEvent.change(within(extractorPanel).getByLabelText(/conteúdo do edital/i), {
+      target: {
+        value:
+          "CONTEUDO PROGRAMATICO DO EDITAL: LINGUA PORTUGUESA: Interpretacao de textos, morfologia, sintaxe e crase. DIREITO ADMINISTRATIVO: Atos administrativos e licitacoes.",
+      },
+    });
+    fireEvent.click(
+      within(extractorPanel).getByRole("button", { name: /gerar rascunho com ia/i }),
+    );
+
+    const reviewForm = await screen.findByRole("form", {
+      name: /revisar rascunho extraído por ia/i,
+    });
+    expect(
+      within(reviewForm).getByLabelText(/nome do edital extraído/i),
+    ).toHaveValue("TRF — Analista extraído");
+
+    // Revisa nome, peso e tópico antes de confirmar
+    fireEvent.change(within(reviewForm).getByLabelText(/nome do edital extraído/i), {
+      target: { value: "TRF 1ª Região — Revisado" },
+    });
+    fireEvent.change(within(reviewForm).getByLabelText(/peso da matéria 2/i), {
+      target: { value: "3" },
+    });
+    const newTopicInput = within(reviewForm).getByLabelText(/novo tópico para matéria 2/i);
+    fireEvent.change(newTopicInput, {
+      target: { value: "Lei 14.133/2021" },
+    });
+    fireEvent.keyDown(newTopicInput, { key: "Enter", code: "Enter" });
+
+    fireEvent.click(
+      within(reviewForm).getByRole("button", { name: /confirmar e salvar edital/i }),
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /trf 1ª região — revisado.*2 matérias.*4 tópicos/i,
+    );
+    expect(
+      await screen.findByRole("heading", { name: "TRF 1ª Região — Revisado" }),
+    ).toBeInTheDocument();
+
+    const importReq = backend.requests.find(
+      (r) => r.method === "POST" && r.url === "/api/v1/plans/import",
+    );
+    expect(importReq?.body).toMatchObject({
+      name: "TRF 1ª Região — Revisado",
+      examDate: "2027-07-18",
+      subjects: [
+        expect.objectContaining({ name: "Língua Portuguesa", weight: 3 }),
+        expect.objectContaining({
+          name: "Direito Administrativo",
+          weight: 3,
+          topics: [
+            { name: "Atos Administrativos", externalQuestionsUrl: null },
+            { name: "Lei 14.133/2021", externalQuestionsUrl: null },
+          ],
+        }),
+      ],
+    });
+  }, 15000);
+
+  it("envia PDF via FormData no extrator Pro e bloqueia Free sem e-mail verificado ou no limite 1/1", async () => {
+    const unverifiedBackend = createMockPlansBackend({
+      planType: "FREE",
+      emailVerified: false,
+    });
+    const firstRender = renderEditaisPage();
+
+    expect(
+      await screen.findByText(/confirme seu e-mail para liberar a extração por ia/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /extrair edital com ia/i }),
+    ).toBeDisabled();
+    expect(unverifiedBackend.requests.some((r) => r.url === "/api/v1/plans/ai-extract")).toBe(
+      false,
+    );
+
+    firstRender.unmount();
+
+    const proBackend = createMockPlansBackend({
+      planType: "PRO",
+      emailVerified: true,
+    });
+    renderEditaisPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: /extrair edital com ia/i }));
+    const extractorPanel = await screen.findByRole("region", {
+      name: /extrator de edital por ia/i,
+    });
+
+    const pdfInput = within(extractorPanel).getByLabelText(/arquivo pdf do edital/i);
+    const pdfFile = new File(["%PDF-1.4 conteudo"], "edital-pc.pdf", {
+      type: "application/pdf",
+    });
+    fireEvent.change(pdfInput, { target: { files: [pdfFile] } });
+    fireEvent.click(
+      within(extractorPanel).getByRole("button", { name: /gerar rascunho com ia/i }),
+    );
+
+    const reviewForm = await screen.findByRole("form", {
+      name: /revisar rascunho extraído por ia/i,
+    });
+    expect(
+      within(reviewForm).getByLabelText(/nome do edital extraído/i),
+    ).toHaveValue("Edital PDF Polícia Civil");
+    const extractReq = proBackend.requests.find(
+      (r) => r.method === "POST" && r.url === "/api/v1/plans/ai-extract",
+    );
+    expect(extractReq?.body).toBeInstanceOf(FormData);
   }, 15000);
 });

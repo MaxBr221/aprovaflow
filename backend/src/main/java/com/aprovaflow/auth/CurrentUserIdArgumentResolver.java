@@ -38,15 +38,19 @@ public class CurrentUserIdArgumentResolver implements HandlerMethodArgumentResol
             @NonNull NativeWebRequest webRequest,
             @Nullable WebDataBinderFactory binderFactory) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return resolveOptionalUserId(authentication)
+                .orElseThrow(() -> new UnauthorizedException(INVALID_SESSION));
+    }
+
+    public static java.util.Optional<UUID> resolveOptionalUserId(@Nullable Authentication authentication) {
         Jwt jwt = extractJwt(authentication);
         if (jwt == null || jwt.getSubject() == null || jwt.getSubject().isBlank()) {
-            throw new UnauthorizedException(INVALID_SESSION);
+            return java.util.Optional.empty();
         }
-
         try {
-            return UUID.fromString(jwt.getSubject().trim());
+            return java.util.Optional.of(UUID.fromString(jwt.getSubject().trim()));
         } catch (IllegalArgumentException ex) {
-            throw new UnauthorizedException(INVALID_SESSION);
+            return java.util.Optional.empty();
         }
     }
 

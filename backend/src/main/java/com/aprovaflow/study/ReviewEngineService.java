@@ -6,7 +6,9 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,22 +45,69 @@ public class ReviewEngineService {
                 session.getFinishedAt(),
                 previousAccuracy);
 
+        return upsertSchedule(
+                existing,
+                session.getTopicId(),
+                session.getUserId(),
+                decision,
+                session.getFinishedAt(),
+                now);
+    }
+
+    @Transactional
+    public Optional<ReviewSchedule> recalculateTopicSchedule(
+            UUID userId,
+            UUID topicId,
+            List<StudySession> chronologicalSessions,
+            Instant now) {
+        if (userId == null || topicId == null || now == null) {
+            throw new BusinessRuleException("Os identificadores e o timestamp são obrigatórios.");
+        }
+
+        if (chronologicalSessions == null || chronologicalSessions.isEmpty()) {
+            reviewScheduleRepository.deleteByTopicIdAndUserId(topicId, userId);
+            return Optional.empty();
+        }
+
+        ReviewDecision decision = null;
+        Instant lastStudiedAt = null;
+        for (StudySession session : chronologicalSessions) {
+            BigDecimal previousAccuracy = decision != null ? decision.accuracyRate() : null;
+            decision = evaluate(
+                    session.getQuestionsAttempted(),
+                    session.getQuestionsCorrect(),
+                    session.getFinishedAt(),
+                    previousAccuracy);
+            lastStudiedAt = session.getFinishedAt();
+        }
+
+        Optional<ReviewSchedule> existing = reviewScheduleRepository.findByTopicIdAndUserId(topicId, userId);
+        return Optional.of(upsertSchedule(existing, topicId, userId, decision, lastStudiedAt, now));
+    }
+
+    private ReviewSchedule upsertSchedule(
+            Optional<ReviewSchedule> existing,
+            UUID topicId,
+            UUID userId,
+            ReviewDecision decision,
+            Instant lastStudiedAt,
+            Instant now) {
         ReviewSchedule schedule;
         if (existing.isPresent()) {
             schedule = existing.get();
             schedule.reschedule(
                     decision.accuracyRate(),
                     decision.status(),
-                    session.getFinishedAt(),
+                    lastStudiedAt,
                     decision.nextReviewDate(),
                     now);
         } else {
             schedule = ReviewSchedule.create(
-                    session.getTopicId(),
-                    session.getUserId(),
+                    topicId,
+                    userId,
                     decision.accuracyRate(),
                     decision.status(),
-                    session.getFinishedAt(),
+                    lastStudiedAt,
                     decision.nextReviewDate(),
                     now);
         }

@@ -3,7 +3,6 @@ package com.aprovaflow.plan;
 import com.aprovaflow.user.PlanLimitsPolicy;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -43,44 +42,28 @@ public class StudyPlanTemplateService {
         Instant now = clock.instant();
         boolean shouldActivate = !studyPlanRepository.existsByUserIdAndActiveTrue(currentUserId);
 
-        StudyPlan savedPlan = studyPlanRepository.saveAndFlush(StudyPlan.create(
+        List<StudyPlanBatchWriter.SubjectDraft> subjectDrafts = template.subjects().stream()
+                .map(seed -> new StudyPlanBatchWriter.SubjectDraft(
+                        seed.name(),
+                        seed.colorHex(),
+                        seed.weight(),
+                        seed.topics().stream()
+                                .map(StudyPlanBatchWriter.TopicDraft::new)
+                                .toList()))
+                .toList();
+
+        StudyPlanBatchWriter.BatchWriteResult result = StudyPlanBatchWriter.savePlanWithSubjectsAndTopics(
+                studyPlanRepository,
+                subjectRepository,
+                topicRepository,
                 currentUserId,
                 template.planName(),
                 template.planDescription(),
                 null,
                 shouldActivate,
-                now));
+                subjectDrafts,
+                now);
 
-        List<Subject> subjectsToSave = new ArrayList<>(template.subjects().size());
-        for (int i = 0; i < template.subjects().size(); i++) {
-            StudyPlanTemplateCatalog.SubjectSeed seed = template.subjects().get(i);
-            subjectsToSave.add(Subject.create(
-                    savedPlan.getId(),
-                    currentUserId,
-                    seed.name(),
-                    seed.colorHex(),
-                    seed.weight(),
-                    i,
-                    now));
-        }
-        List<Subject> savedSubjects = subjectRepository.saveAllAndFlush(subjectsToSave);
-
-        List<Topic> topicsToSave = new ArrayList<>();
-        for (int i = 0; i < savedSubjects.size(); i++) {
-            Subject savedSubject = savedSubjects.get(i);
-            List<String> topicNames = template.subjects().get(i).topics();
-            for (int j = 0; j < topicNames.size(); j++) {
-                topicsToSave.add(Topic.create(
-                        savedSubject.getId(),
-                        currentUserId,
-                        topicNames.get(j),
-                        null,
-                        j,
-                        now));
-            }
-        }
-        topicRepository.saveAllAndFlush(topicsToSave);
-
-        return StudyPlanResponse.from(savedPlan);
+        return StudyPlanResponse.from(result.plan());
     }
 }

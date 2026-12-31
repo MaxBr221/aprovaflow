@@ -7,6 +7,9 @@ const PUBLIC_AUTH_PATHS = new Set([
   "/api/v1/auth/login",
   "/api/v1/auth/register",
   "/api/v1/auth/google",
+  "/api/v1/auth/verify-email",
+  "/api/v1/auth/forgot-password",
+  "/api/v1/auth/reset-password",
 ]);
 
 type UnauthorizedListener = () => void;
@@ -80,16 +83,17 @@ export function createApiClient(baseURL: string = resolveApiBaseUrl()): AxiosIns
   });
 
   client.interceptors.request.use((config) => {
+    const headers = AxiosHeaders.from(config.headers);
+    if (typeof FormData !== "undefined" && config.data instanceof FormData) {
+      headers.setContentType("multipart/form-data");
+    }
     if (!isPublicAuthEndpoint(config.url)) {
       const token = getStoredAccessToken();
-      if (token) {
-        const headers = AxiosHeaders.from(config.headers);
-        if (!headers.has("Authorization")) {
-          headers.set("Authorization", `Bearer ${token}`);
-        }
-        config.headers = headers;
+      if (token && !headers.has("Authorization")) {
+        headers.set("Authorization", `Bearer ${token}`);
       }
     }
+    config.headers = headers;
     return config;
   });
 
@@ -118,6 +122,21 @@ interface ProblemDetailPayload {
   errors?: Record<string, unknown>;
 }
 
+function parseRetryAfterSeconds(headers: unknown): number | null {
+  if (!headers || typeof headers !== "object") {
+    return null;
+  }
+  const raw = AxiosHeaders.from(headers as AxiosHeaders)
+    .get("retry-after")
+    ?.toString()
+    .trim();
+  if (!raw || !/^\d+$/.test(raw)) {
+    return null;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
 export function extractApiErrorMessage(error: unknown, fallbackMessage: string): string {
   if (axios.isAxiosError(error)) {
     const payload = error.response?.data as ProblemDetailPayload | undefined;
@@ -137,6 +156,13 @@ export function extractApiErrorMessage(error: unknown, fallbackMessage: string):
       if (typeof payload.detail === "string" && payload.detail.trim().length > 0) {
         return payload.detail;
       }
+    }
+    if (error.response?.status === 429) {
+      const retryAfterSeconds = parseRetryAfterSeconds(error.response.headers);
+      if (retryAfterSeconds !== null) {
+        return `Muitas requisições seguidas. Aguarde ${retryAfterSeconds}s e tente novamente.`;
+      }
+      return "Muitas requisições seguidas. Aguarde alguns instantes e tente novamente.";
     }
   }
   return fallbackMessage;

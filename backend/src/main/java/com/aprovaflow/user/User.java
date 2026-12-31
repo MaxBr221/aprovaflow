@@ -9,8 +9,10 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.TreeSet;
 import java.util.UUID;
 
 @Entity
@@ -41,6 +43,9 @@ public class User {
     @Column(name = "auth_provider", nullable = false, length = 20)
     private AuthProvider authProvider;
 
+    @Column(name = "email_verified", nullable = false)
+    private boolean emailVerified;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "plan_type", nullable = false, length = 20)
     private PlanType planType;
@@ -70,6 +75,7 @@ public class User {
             String email,
             String passwordHash,
             AuthProvider authProvider,
+            boolean emailVerified,
             PlanType planType,
             int weeklyGoalMinutes,
             int currentStreakDays,
@@ -81,6 +87,7 @@ public class User {
         this.email = email;
         this.passwordHash = passwordHash;
         this.authProvider = Objects.requireNonNull(authProvider, "authProvider não pode ser nulo");
+        this.emailVerified = emailVerified;
         this.planType = Objects.requireNonNull(planType, "planType não pode ser nulo");
         this.weeklyGoalMinutes = weeklyGoalMinutes;
         this.currentStreakDays = currentStreakDays;
@@ -101,6 +108,7 @@ public class User {
                 normalizedEmail,
                 normalizedHash,
                 AuthProvider.LOCAL,
+                false,
                 PlanType.FREE,
                 DEFAULT_WEEKLY_GOAL_MINUTES,
                 0,
@@ -120,6 +128,7 @@ public class User {
                 normalizedEmail,
                 null,
                 AuthProvider.GOOGLE,
+                true,
                 PlanType.FREE,
                 DEFAULT_WEEKLY_GOAL_MINUTES,
                 0,
@@ -170,6 +179,36 @@ public class User {
             this.lastStudyDate = studyDate;
         }
         // Mesmo dia ou sessão retroativa (< lastStudyDate) preserva a ofensiva e a data mais recente.
+        this.updatedAt = timestamp;
+    }
+
+    public void recalculateStudyStreak(Collection<LocalDate> studyDatesUtc, Instant now) {
+        Instant timestamp = requireTimestamp(now);
+        TreeSet<LocalDate> distinctDates = new TreeSet<>();
+        if (studyDatesUtc != null) {
+            for (LocalDate date : studyDatesUtc) {
+                if (date != null) {
+                    distinctDates.add(date);
+                }
+            }
+        }
+        if (distinctDates.isEmpty()) {
+            this.currentStreakDays = 0;
+            this.lastStudyDate = null;
+            this.updatedAt = timestamp;
+            return;
+        }
+
+        LocalDate latest = distinctDates.last();
+        int streak = 0;
+        LocalDate cursor = latest;
+        while (distinctDates.contains(cursor)) {
+            streak++;
+            cursor = cursor.minusDays(1);
+        }
+
+        this.currentStreakDays = streak;
+        this.lastStudyDate = latest;
         this.updatedAt = timestamp;
     }
 
@@ -252,6 +291,25 @@ public class User {
 
     public String getPasswordHash() {
         return passwordHash;
+    }
+
+    public void markEmailVerified(Instant now) {
+        Instant timestamp = requireTimestamp(now);
+        this.emailVerified = true;
+        this.updatedAt = timestamp;
+    }
+
+    public void resetLocalPassword(String newPasswordHash, Instant now) {
+        if (this.authProvider != AuthProvider.LOCAL) {
+            throw new BusinessRuleException(
+                    "Apenas acessos com login por e-mail e senha podem redefinir a senha.");
+        }
+        this.passwordHash = requirePasswordHash(newPasswordHash);
+        this.updatedAt = requireTimestamp(now);
+    }
+
+    public boolean isEmailVerified() {
+        return emailVerified;
     }
 
     public AuthProvider getAuthProvider() {

@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CalendarClock, CheckCircle2, ExternalLink, Play, Plus, RefreshCw } from "lucide-react";
+import { CalendarClock, CheckCircle2, ExternalLink, Play, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
+import { generateCriticalTopicSummary } from "@/ai/aiApi";
+import { getAiAnalysisBlockState } from "@/ai/aiQuotaHelpers";
+import type { CriticalTopicSummary } from "@/ai/types";
+import { useAiQuota } from "@/ai/useAiQuota";
+import { useProCheckout } from "@/auth/useProCheckout";
+import { AiAnalysisQuotaBar } from "@/components/ai/AiAnalysisQuotaBar";
+import { CriticalTopicChecklistCard } from "@/components/study/CriticalTopicChecklistCard";
 import { Button } from "@/components/ui/button";
 import { PageLoadingSkeleton } from "@/components/ui/PageLoadingSkeleton";
 import { extractApiErrorMessage } from "@/lib/api";
@@ -81,6 +88,14 @@ export function SmartReviewsPage() {
   const [manualDate, setManualDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [savingSchedule, setSavingSchedule] = useState(false);
+
+  const { quota: aiQuota, quotaLoadFailed: aiQuotaLoadFailed, refreshAiQuota } = useAiQuota();
+  const [criticalSummaries, setCriticalSummaries] = useState<
+    Record<string, CriticalTopicSummary>
+  >({});
+  const [generatingTopicId, setGeneratingTopicId] = useState<string | null>(null);
+  const [aiErrorMessage, setAiErrorMessage] = useState<string | null>(null);
+  const { startingCheckout, startCheckout } = useProCheckout(setErrorMessage);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -243,6 +258,27 @@ export function SmartReviewsPage() {
   const activeTabConfig =
     SEMAPHORE_TABS.find((tab) => tab.status === activeStatus) ?? SEMAPHORE_TABS[0];
   const activeItems: ReviewItem[] = data ? data.grouped[activeStatus] ?? [] : [];
+  const analysisBlockState = getAiAnalysisBlockState(aiQuota, null, aiQuotaLoadFailed);
+
+  async function handleGenerateCriticalChecklist(topicId: string) {
+    if (!analysisBlockState.canGenerate || generatingTopicId !== null || criticalSummaries[topicId]) {
+      return;
+    }
+
+    setGeneratingTopicId(topicId);
+    setAiErrorMessage(null);
+    try {
+      const summary = await generateCriticalTopicSummary(topicId);
+      setCriticalSummaries((prev) => ({ ...prev, [topicId]: summary }));
+      await refreshAiQuota();
+    } catch (err) {
+      setAiErrorMessage(
+        extractApiErrorMessage(err, "Não foi possível gerar o checklist rápido com IA."),
+      );
+    } finally {
+      setGeneratingTopicId(null);
+    }
+  }
   const totalScheduled = data
     ? data.counts.critical + data.counts.attention + data.counts.mastered
     : 0;
@@ -511,84 +547,142 @@ export function SmartReviewsPage() {
                 {activeTabConfig.emptyText}
               </div>
             ) : (
-              <ul className="space-y-3">
-                {activeItems.map((item) => (
-                  <li
-                    key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border p-4"
+              <div className="space-y-3">
+                {activeStatus === "CRITICAL" && (
+                  <div
+                    role="region"
+                    aria-label="Análise de tópicos críticos com IA"
+                    className="rounded-xl border border-border p-4 space-y-2"
                   >
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                          <span
-                            className="size-2.5 rounded-full"
-                            style={{ backgroundColor: item.subjectColorHex }}
-                            aria-hidden="true"
-                          />
-                          {item.subjectName}
-                        </span>
-                        <span>•</span>
-                        <span>{item.planName}</span>
-                        {item.overdue && (
-                          <span className="rounded-full bg-destructive/15 px-2 py-0.5 font-semibold text-destructive">
-                            Atrasada
-                          </span>
-                        )}
-                        {!item.overdue && item.dueToday && (
-                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-800">
-                            Para hoje
-                          </span>
-                        )}
+                    <AiAnalysisQuotaBar
+                      quota={aiQuota}
+                      blockState={analysisBlockState}
+                      startingCheckout={startingCheckout}
+                      onUpgradeToPro={() => void startCheckout()}
+                    />
+                    {aiErrorMessage && (
+                      <div
+                        role="alert"
+                        className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                      >
+                        {aiErrorMessage}
                       </div>
+                    )}
+                  </div>
+                )}
 
-                      <h2 className="text-base font-semibold tracking-tight">{item.topicName}</h2>
+                <ul className="space-y-3">
+                  {activeItems.map((item) => {
+                    const topicSummary = criticalSummaries[item.topicId];
+                    const isCritical = item.status === "CRITICAL";
 
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                        <span>
-                          Acerto:{" "}
-                          <strong className="text-foreground">
-                            {formatAccuracyRate(item.accuracyRate)}
-                          </strong>
-                        </span>
-                        <span>
-                          Total:{" "}
-                          <strong className="text-foreground">
-                            {item.totalQuestionsAttempted} questões
-                          </strong>
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <CalendarClock className="size-3.5" aria-hidden="true" />
-                          Data sugerida:{" "}
-                          <strong className="text-foreground">
-                            {formatBrDate(item.nextReviewDate)}
-                          </strong>
-                        </span>
-                      </div>
-                    </div>
+                    return (
+                      <li
+                        key={item.id}
+                        className="rounded-xl border border-border p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-4">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                                <span
+                                  className="size-2.5 rounded-full"
+                                  style={{ backgroundColor: item.subjectColorHex }}
+                                  aria-hidden="true"
+                                />
+                                {item.subjectName}
+                              </span>
+                              <span>•</span>
+                              <span>{item.planName}</span>
+                              {item.overdue && (
+                                <span className="rounded-full bg-destructive/15 px-2 py-0.5 font-semibold text-destructive">
+                                  Atrasada
+                                </span>
+                              )}
+                              {!item.overdue && item.dueToday && (
+                                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-800">
+                                  Para hoje
+                                </span>
+                              )}
+                            </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {isSafeExternalUrl(item.externalQuestionsUrl) && (
-                        <Button asChild size="sm" variant="outline">
-                          <a
-                            href={item.externalQuestionsUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Caderno
-                            <ExternalLink className="size-3.5" aria-hidden="true" />
-                          </a>
-                        </Button>
-                      )}
-                      <Button asChild size="sm">
-                        <Link to={`/foco?topicId=${item.topicId}`}>
-                          <Play className="size-3.5" aria-hidden="true" />
-                          Revisar agora
-                        </Link>
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                            <h2 className="text-base font-semibold tracking-tight">
+                              {item.topicName}
+                            </h2>
+
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                              <span>
+                                Acerto:{" "}
+                                <strong className="text-foreground">
+                                  {formatAccuracyRate(item.accuracyRate)}
+                                </strong>
+                              </span>
+                              <span>
+                                Total:{" "}
+                                <strong className="text-foreground">
+                                  {item.totalQuestionsAttempted} questões
+                                </strong>
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <CalendarClock className="size-3.5" aria-hidden="true" />
+                                Data sugerida:{" "}
+                                <strong className="text-foreground">
+                                  {formatBrDate(item.nextReviewDate)}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {isCritical && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                disabled={
+                                  !analysisBlockState.canGenerate ||
+                                  generatingTopicId !== null ||
+                                  Boolean(topicSummary)
+                                }
+                                onClick={() => void handleGenerateCriticalChecklist(item.topicId)}
+                              >
+                                <Sparkles className="size-3.5" aria-hidden="true" />
+                                {generatingTopicId === item.topicId
+                                  ? "Gerando checklist..."
+                                  : topicSummary
+                                    ? "Checklist gerado"
+                                    : "Gerar checklist rápido"}
+                              </Button>
+                            )}
+                            {isSafeExternalUrl(item.externalQuestionsUrl) && (
+                              <Button asChild size="sm" variant="outline">
+                                <a
+                                  href={item.externalQuestionsUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  Caderno
+                                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                                </a>
+                              </Button>
+                            )}
+                            <Button asChild size="sm">
+                              <Link to={`/foco?topicId=${item.topicId}`}>
+                                <Play className="size-3.5" aria-hidden="true" />
+                                Revisar agora
+                              </Link>
+                            </Button>
+                          </div>
+                        </div>
+
+                        {isCritical && topicSummary && (
+                          <CriticalTopicChecklistCard summary={topicSummary} />
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
           </section>
         </div>

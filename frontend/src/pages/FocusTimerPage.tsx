@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -12,13 +12,23 @@ import {
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
+import { getMyEntitlements } from "@/auth/entitlementsApi";
+import type { PlanEntitlements } from "@/auth/types";
 import { Button } from "@/components/ui/button";
 import { PageLoadingSkeleton } from "@/components/ui/PageLoadingSkeleton";
 import { extractApiErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { listStudyPlans, listSubjects, listTopics } from "@/plans/studyPlansApi";
 import { isSafeExternalUrl, type StudyPlan, type Subject, type Topic } from "@/plans/types";
-import { recordStudySession } from "@/study/sessionsApi";
+import {
+  PomodoroActionControls,
+  PomodoroControlsPanel,
+} from "@/study/PomodoroControlsPanel";
+import { SessionHistoryPanel } from "@/study/SessionHistoryPanel";
+import { formatCountdownDisplay } from "@/study/pomodoro";
+import { validateQuestionMetrics } from "@/study/sessionFormHelpers";
+import { StudyTypeSelector } from "@/study/StudyTypeSelector";
+import { listStudySessions, recordStudySession } from "@/study/sessionsApi";
 import {
   FATIGUE_LEVEL_METADATA,
   formatAccuracyOrDash,
@@ -38,8 +48,9 @@ import {
 import { useFocusTimer } from "@/study/FocusTimerContext";
 import {
   REVIEW_STATUS_LABELS,
-  STUDY_TYPE_OPTIONS,
+  type DeletedStudySessionResponse,
   type RecordedStudySessionResponse,
+  type StudySession,
   type StudyType,
 } from "@/study/types";
 
@@ -58,18 +69,34 @@ export function FocusTimerPage() {
 
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [historySessions, setHistorySessions] = useState<StudySession[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [entitlements, setEntitlements] = useState<PlanEntitlements | null>(null);
 
   const {
     timerState,
     displayElapsedMs,
     activeSelection,
     importedScoreboard,
+    preferences,
+    pomodoroState,
+    remainingPhaseMs,
+    fatigueGuidance,
     start,
     pause,
     resume,
     discard,
     setActiveSelection,
     setImportedScoreboard,
+    setMode,
+    selectPreset,
+    enableCustomMode,
+    updateCustomDurations,
+    toggleSound,
+    startBreak,
+    toggleBreakPause,
+    skipBreakToReadyFocus,
   } = useFocusTimer();
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -80,11 +107,13 @@ export function FocusTimerPage() {
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [lastRecorded, setLastRecorded] = useState<RecordedStudySessionResponse | null>(null);
+  const [hasInvalidPomodoroCustom, setHasInvalidPomodoroCustom] = useState(false);
 
   const selectedTopic = topics.find((topic) => topic.id === selectedTopicId) ?? null;
   const selectedSubject =
     subjects.find((subject) => subject.id === selectedSubjectId) ?? null;
-  const isTimerActive = timerState.status !== "idle" || modalOpen;
+  const isTimerActive =
+    timerState.status !== "idle" || pomodoroState.phase !== "idle" || modalOpen;
 
   // Aplica placar importado via query string da URL
   useEffect(() => {
@@ -238,6 +267,54 @@ export function FocusTimerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedTopicId, searchParamsKey]);
 
+  const loadHistory = useCallback(async (signal?: AbortSignal) => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const [loadedSessions, loadedEntitlements] = await Promise.all([
+        listStudySessions(signal),
+        getMyEntitlements(signal).catch(() => null),
+      ]);
+      if (signal?.aborted) {
+        return;
+      }
+      setHistorySessions(loadedSessions);
+      setEntitlements(loadedEntitlements);
+    } catch (err) {
+      if (!signal?.aborted) {
+        setHistoryError(
+          extractApiErrorMessage(err, "Não foi possível carregar o histórico de sessões."),
+        );
+      }
+    } finally {
+      if (!signal?.aborted) {
+        setHistoryLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadHistory(controller.signal);
+    return () => controller.abort();
+  }, [loadHistory]);
+
+  function handleSessionUpdated(recorded: RecordedStudySessionResponse) {
+    updateStudyStreak(recorded.currentStreakDays, recorded.lastStudyDate);
+    setHistorySessions((previous) =>
+      previous
+        .map((item) => (item.id === recorded.session.id ? recorded.session : item))
+        .sort((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt)),
+    );
+  }
+
+  function handleSessionDeleted(deleted: DeletedStudySessionResponse) {
+    updateStudyStreak(deleted.currentStreakDays, deleted.lastStudyDate);
+    setHistorySessions((previous) =>
+      previous.filter((item) => item.id !== deleted.deletedSessionId),
+    );
+  }
+
   async function handlePlanChange(planId: string) {
     setSelectedPlanId(planId);
     setSelectedSubjectId("");
@@ -333,6 +410,13 @@ export function FocusTimerPage() {
   function handleOpenFinishModal() {
     const now = Date.now();
     pause();
+    if (
+      preferences.mode === "POMODORO" &&
+      pomodoroState.phase === "break" &&
+      !pomodoroState.breakPaused
+    ) {
+      toggleBreakPause();
+    }
     setFinalFinishedAtMs(now);
     setModalError(null);
     if (importedScoreboard) {
@@ -358,15 +442,13 @@ export function FocusTimerPage() {
       return;
     }
 
-    const attempted = Number.parseInt(questionsAttemptedInput || "0", 10);
-    const correct = Number.parseInt(questionsCorrectInput || "0", 10);
-
-    if (Number.isNaN(attempted) || attempted < 0) {
-      setModalError("Informe uma quantidade válida de questões resolvidas.");
-      return;
-    }
-    if (Number.isNaN(correct) || correct < 0 || correct > attempted) {
-      setModalError("A quantidade de acertos não pode ser maior que questões resolvidas.");
+    const metrics = validateQuestionMetrics(
+      questionsAttemptedInput,
+      questionsCorrectInput,
+      { emptyAsZero: true },
+    );
+    if (!metrics.ok) {
+      setModalError(metrics.error);
       return;
     }
 
@@ -382,15 +464,17 @@ export function FocusTimerPage() {
         topicId: selectedTopic.id,
         studyType,
         durationSeconds,
-        questionsAttempted: attempted,
-        questionsCorrect: correct,
+        questionsAttempted: metrics.attempted,
+        questionsCorrect: metrics.correct,
         startedAt: new Date(startedMs).toISOString(),
         finishedAt: new Date(finishedMs).toISOString(),
       });
       updateStudyStreak(response.currentStreakDays, response.lastStudyDate);
       setLastRecorded(response);
+      setHistorySessions((previous) => [response.session, ...previous]);
       setImportedScoreboard(null);
       handleDiscard();
+      void loadHistory();
     } catch (err) {
       setModalError(extractApiErrorMessage(err, "Não foi possível registrar a sessão de estudo."));
     } finally {
@@ -639,6 +723,20 @@ export function FocusTimerPage() {
             aria-label="Cronômetro da sessão de estudo"
             className="flex flex-col items-center justify-center space-y-6 rounded-xl border border-border p-8 text-center lg:col-span-7"
           >
+            <PomodoroControlsPanel
+              preferences={preferences}
+              pomodoroState={pomodoroState}
+              displayElapsedMs={displayElapsedMs}
+              fatigueGuidance={fatigueGuidance}
+              isSessionActive={isTimerActive}
+              onModeChange={setMode}
+              onSelectPreset={selectPreset}
+              onEnableCustomMode={enableCustomMode}
+              onUpdateCustomDurations={updateCustomDurations}
+              onCustomErrorChange={setHasInvalidPomodoroCustom}
+              onToggleSound={toggleSound}
+            />
+
             <div className="space-y-1">
               {selectedSubject && (
                 <span className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs font-medium">
@@ -653,60 +751,106 @@ export function FocusTimerPage() {
               <h2 className="text-lg font-semibold">
                 {selectedTopic ? selectedTopic.name : "Selecione um tópico"}
               </h2>
+              {preferences.mode === "POMODORO" && pomodoroState.phase !== "idle" && (
+                <p className="text-xs font-medium text-muted-foreground">
+                  {pomodoroState.phase === "focus" &&
+                    `Etapa de foco #${pomodoroState.completedFocusCycles + 1}`}
+                  {pomodoroState.phase === "awaiting_break" &&
+                    `Pomodoro #${pomodoroState.completedFocusCycles} concluído — escolha como continuar`}
+                  {pomodoroState.phase === "break" &&
+                    `Em pausa (${Math.round(pomodoroState.breakDurationMs / 60_000)} min) — não conta no tempo líquido`}
+                  {pomodoroState.phase === "awaiting_focus" &&
+                    "Pausa encerrada — pronto para retomar o foco"}
+                </p>
+              )}
             </div>
 
             <div
               aria-live="off"
               className="font-mono text-5xl font-bold tracking-tight tabular-nums sm:text-6xl"
             >
-              {formatTimerDisplay(displayElapsedMs)}
+              {preferences.mode === "POMODORO"
+                ? formatCountdownDisplay(remainingPhaseMs)
+                : formatTimerDisplay(displayElapsedMs)}
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3">
-              {timerState.status === "idle" && (
-                <Button
-                  type="button"
-                  size="lg"
-                  disabled={!selectedTopic}
-                  onClick={handleStart}
-                >
-                  <Play className="size-4" aria-hidden="true" />
-                  Iniciar
-                </Button>
-              )}
-
-              {timerState.status === "running" && (
+              {preferences.mode === "FREE" ? (
                 <>
-                  <Button type="button" size="lg" variant="secondary" onClick={handlePause}>
-                    <Pause className="size-4" aria-hidden="true" />
-                    Pausar
-                  </Button>
-                  <Button type="button" size="lg" onClick={handleOpenFinishModal}>
-                    <Square className="size-4" aria-hidden="true" />
-                    Finalizar
-                  </Button>
-                </>
-              )}
+                  {timerState.status === "idle" && (
+                    <Button
+                      type="button"
+                      size="lg"
+                      disabled={!selectedTopic}
+                      onClick={handleStart}
+                    >
+                      <Play className="size-4" aria-hidden="true" />
+                      Iniciar
+                    </Button>
+                  )}
 
-              {timerState.status === "paused" && (
-                <>
-                  <Button type="button" size="lg" variant="secondary" onClick={handleResume}>
-                    <Play className="size-4" aria-hidden="true" />
-                    Retomar
-                  </Button>
-                  <Button type="button" size="lg" onClick={handleOpenFinishModal}>
-                    <Square className="size-4" aria-hidden="true" />
-                    Finalizar
-                  </Button>
-                  <Button type="button" size="lg" variant="ghost" onClick={handleDiscard}>
-                    <RotateCcw className="size-4" aria-hidden="true" />
-                    Descartar
-                  </Button>
+                  {timerState.status === "running" && (
+                    <>
+                      <Button type="button" size="lg" variant="secondary" onClick={handlePause}>
+                        <Pause className="size-4" aria-hidden="true" />
+                        Pausar
+                      </Button>
+                      <Button type="button" size="lg" onClick={handleOpenFinishModal}>
+                        <Square className="size-4" aria-hidden="true" />
+                        Finalizar
+                      </Button>
+                    </>
+                  )}
+
+                  {timerState.status === "paused" && (
+                    <>
+                      <Button type="button" size="lg" variant="secondary" onClick={handleResume}>
+                        <Play className="size-4" aria-hidden="true" />
+                        Retomar
+                      </Button>
+                      <Button type="button" size="lg" onClick={handleOpenFinishModal}>
+                        <Square className="size-4" aria-hidden="true" />
+                        Finalizar
+                      </Button>
+                      <Button type="button" size="lg" variant="ghost" onClick={handleDiscard}>
+                        <RotateCcw className="size-4" aria-hidden="true" />
+                        Descartar
+                      </Button>
+                    </>
+                  )}
                 </>
+              ) : (
+                <PomodoroActionControls
+                  timerState={timerState}
+                  pomodoroState={pomodoroState}
+                  preferences={preferences}
+                  fatigueGuidance={fatigueGuidance}
+                  canStart={Boolean(selectedTopic) && !hasInvalidPomodoroCustom}
+                  onStart={handleStart}
+                  onPause={handlePause}
+                  onResume={handleResume}
+                  onDiscard={handleDiscard}
+                  onFinish={handleOpenFinishModal}
+                  onStartBreak={startBreak}
+                  onToggleBreakPause={toggleBreakPause}
+                  onSkipBreak={skipBreakToReadyFocus}
+                />
               )}
             </div>
           </section>
         </div>
+      )}
+
+      {!loadingCatalog && (
+        <SessionHistoryPanel
+          sessions={historySessions}
+          loading={historyLoading}
+          error={historyError}
+          entitlements={entitlements}
+          onRetryLoad={() => void loadHistory()}
+          onSessionUpdated={handleSessionUpdated}
+          onSessionDeleted={handleSessionDeleted}
+        />
       )}
 
       {modalOpen && selectedTopic && (
@@ -739,27 +883,7 @@ export function FocusTimerPage() {
             )}
 
             <form onSubmit={(e) => void handleSubmitSession(e)} className="space-y-4">
-              <div className="space-y-2">
-                <span className="block text-sm font-medium">Tipo de estudo</span>
-                <div className="grid grid-cols-2 gap-2">
-                  {STUDY_TYPE_OPTIONS.map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      aria-pressed={studyType === option.value}
-                      onClick={() => setStudyType(option.value)}
-                      className={cn(
-                        "rounded-md border px-3 py-2 text-sm font-medium transition-colors",
-                        studyType === option.value
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-input bg-background hover:bg-accent",
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <StudyTypeSelector value={studyType} onChange={setStudyType} />
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">

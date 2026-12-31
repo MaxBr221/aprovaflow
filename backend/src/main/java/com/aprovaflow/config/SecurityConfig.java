@@ -1,13 +1,14 @@
 package com.aprovaflow.config;
 
+import com.aprovaflow.ratelimit.ClientIpResolver;
+import com.aprovaflow.ratelimit.RateLimitFilter;
+import com.aprovaflow.ratelimit.RateLimitProperties;
+import com.aprovaflow.ratelimit.RateLimitService;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import java.io.IOException;
-import java.net.URI;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -15,8 +16,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ProblemDetail;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -29,6 +28,7 @@ import org.springframework.security.oauth2.server.resource.web.DefaultBearerToke
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -55,7 +55,8 @@ public class SecurityConfig {
                 HttpHeaders.CONTENT_TYPE,
                 HttpHeaders.ACCEPT,
                 "X-Requested-With"));
-        configuration.setExposedHeaders(List.of(HttpHeaders.WWW_AUTHENTICATE, HttpHeaders.LOCATION));
+        configuration.setExposedHeaders(List.of(
+                HttpHeaders.WWW_AUTHENTICATE, HttpHeaders.LOCATION, HttpHeaders.RETRY_AFTER));
         configuration.setAllowCredentials(false);
         configuration.setMaxAge(3600L);
 
@@ -70,6 +71,9 @@ public class SecurityConfig {
             JwtDecoder jwtDecoder,
             ObjectMapper objectMapper,
             Clock clock,
+            RateLimitService rateLimitService,
+            ClientIpResolver clientIpResolver,
+            RateLimitProperties rateLimitProperties,
             @Value("${springdoc.api-docs.enabled:false}") boolean openApiEnabled) throws Exception {
         RequestMatcher publicEndpoints = buildPublicRequestMatcher(openApiEnabled);
 
@@ -77,27 +81,25 @@ public class SecurityConfig {
         BearerTokenResolver bearerTokenResolver =
                 request -> publicEndpoints.matches(request) ? null : defaultBearerResolver.resolve(request);
 
+        ProblemResponseWriter problemWriter = new ProblemResponseWriter(objectMapper, clock);
+
         AuthenticationEntryPoint entryPoint = (request, response, authException) ->
-                writeProblem(
+                problemWriter.write(
                         request,
                         response,
-                        objectMapper,
-                        clock,
                         HttpStatus.UNAUTHORIZED,
                         "Não autorizado",
                         "Autenticação obrigatória ou token inválido.",
-                        true);
+                        Map.of(HttpHeaders.WWW_AUTHENTICATE, "Bearer"));
 
         AccessDeniedHandler accessDeniedHandler = (request, response, accessDeniedException) ->
-                writeProblem(
+                problemWriter.write(
                         request,
                         response,
-                        objectMapper,
-                        clock,
                         HttpStatus.FORBIDDEN,
                         "Acesso negado",
                         "Você não tem permissão para acessar este recurso.",
-                        false);
+                        Map.of());
 
         return http
                 .cors(Customizer.withDefaults())
@@ -111,12 +113,20 @@ public class SecurityConfig {
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(publicEndpoints).permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/resend-verification").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .bearerTokenResolver(bearerTokenResolver)
                         .jwt(jwt -> jwt.decoder(jwtDecoder))
                         .authenticationEntryPoint(entryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
+                .addFilterAfter(
+                        new RateLimitFilter(
+                                rateLimitService,
+                                clientIpResolver,
+                                rateLimitProperties,
+                                problemWriter),
+                        AuthorizationFilter.class)
                 .build();
     }
 
@@ -128,6 +138,9 @@ public class SecurityConfig {
         matchers.add(path.matcher(HttpMethod.POST, "/api/v1/auth/register"));
         matchers.add(path.matcher(HttpMethod.POST, "/api/v1/auth/login"));
         matchers.add(path.matcher(HttpMethod.POST, "/api/v1/auth/google"));
+        matchers.add(path.matcher(HttpMethod.POST, "/api/v1/auth/verify-email"));
+        matchers.add(path.matcher(HttpMethod.POST, "/api/v1/auth/forgot-password"));
+        matchers.add(path.matcher(HttpMethod.POST, "/api/v1/auth/reset-password"));
         matchers.add(path.matcher(HttpMethod.POST, "/api/v1/billing/webhooks/stripe"));
 
         if (openApiEnabled) {
@@ -138,27 +151,5 @@ public class SecurityConfig {
         }
 
         return new OrRequestMatcher(matchers);
-    }
-
-    private void writeProblem(
-            HttpServletRequest request,
-            HttpServletResponse response,
-            ObjectMapper objectMapper,
-            Clock clock,
-            HttpStatus status,
-            String title,
-            String detail,
-            boolean includeBearerChallenge) throws IOException {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
-        problem.setTitle(title);
-        problem.setInstance(URI.create(request.getRequestURI()));
-        problem.setProperty("timestamp", clock.instant());
-
-        response.setStatus(status.value());
-        if (includeBearerChallenge) {
-            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
-        }
-        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        objectMapper.writeValue(response.getOutputStream(), problem);
     }
 }

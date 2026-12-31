@@ -30,8 +30,9 @@ class AuthRegistrationServiceTest {
     private final UserRepository userRepository = mock(UserRepository.class);
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    private final AuthActionTokenService actionTokenService = mock(AuthActionTokenService.class);
     private final AuthRegistrationService service =
-            new AuthRegistrationService(userRepository, passwordEncoder, clock);
+            new AuthRegistrationService(userRepository, passwordEncoder, actionTokenService, clock);
 
     @Test
     void registersLocalUserWithBcryptHashAndNormalizedEmail() {
@@ -55,6 +56,7 @@ class AuthRegistrationServiceTest {
         User saved = captor.getValue();
         assertThat(saved.getPasswordHash()).isNotEqualTo("SenhaSegura123");
         assertThat(passwordEncoder.matches("SenhaSegura123", saved.getPasswordHash())).isTrue();
+        verify(actionTokenService).issueAndSendVerificationEmail(saved);
     }
 
     @Test

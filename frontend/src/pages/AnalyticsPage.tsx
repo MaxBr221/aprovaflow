@@ -12,12 +12,15 @@ import {
   type ChartStyleOption,
 } from "@/dashboard/analyticsChartStyle";
 import { getAnalytics } from "@/dashboard/analyticsApi";
+import { MockExamsPanel } from "@/mockexam/MockExamsPanel";
 import {
   AccuracyEvolutionCard,
   HoursEvolutionCard,
   type EvolutionRow,
 } from "@/dashboard/EvolutionCharts";
 import type { AnalyticsRangeQuery, AnalyticsResponse } from "@/dashboard/types";
+import { useAiQuota } from "@/ai/useAiQuota";
+import { AiTacticalCopilotPanel } from "@/components/dashboard/AiTacticalCopilotPanel";
 import { Button } from "@/components/ui/button";
 import { PageLoadingSkeleton } from "@/components/ui/PageLoadingSkeleton";
 import { extractApiErrorMessage } from "@/lib/api";
@@ -112,6 +115,7 @@ export function AnalyticsPage() {
   const [granularity, setGranularity] = useState<EvolutionGranularity>("daily");
   const [chartStyle, setChartStyle] = useState<ChartStyleOption>(() => loadSavedChartStyle());
   const [entitlements, setEntitlements] = useState<PlanEntitlements | null>(null);
+  const { quota: aiQuota, quotaLoadFailed: aiQuotaLoadFailed, refreshAiQuota } = useAiQuota();
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -590,6 +594,22 @@ export function AnalyticsPage() {
           </div>
         )
       )}
+
+      {!(loading && !data) && (
+        <AiTacticalCopilotPanel
+          range={range}
+          loadingAnalytics={loading}
+          analyticsError={errorMessage !== null}
+          hasStudySessions={(data?.totalDurationSeconds ?? 0) > 0}
+          quota={aiQuota}
+          quotaLoadFailed={aiQuotaLoadFailed}
+          startingCheckout={startingCheckout}
+          onUpgradeToPro={() => void startCheckout()}
+          onQuotaUpdated={refreshAiQuota}
+        />
+      )}
+
+      {!(loading && !data) && <MockExamsPanel />}
     </div>
   );
 }

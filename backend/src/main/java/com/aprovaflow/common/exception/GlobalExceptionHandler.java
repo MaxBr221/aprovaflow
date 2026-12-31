@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 @RestControllerAdvice
@@ -89,6 +90,20 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 "Corpo da requisição inválido ou malformado.",
                 extractRequest(request));
         return problemResponse(problem, headers, HttpStatus.BAD_REQUEST);
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(
+            MaxUploadSizeExceededException ex,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request) {
+        ProblemDetail problem = buildProblem(
+                HttpStatus.PAYLOAD_TOO_LARGE,
+                "Arquivo muito grande",
+                "O arquivo enviado excede o tamanho máximo permitido.",
+                extractRequest(request));
+        return problemResponse(problem, headers, HttpStatus.PAYLOAD_TOO_LARGE);
     }
 
     @Override

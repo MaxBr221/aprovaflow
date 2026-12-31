@@ -66,6 +66,51 @@ export interface SaveTopicPayload {
   externalQuestionsUrl: string | null;
 }
 
+import type { AiModelTier, AiOperationQuota, AiQuotaSummary } from "@/ai/types";
+
+export type { AiModelTier, AiOperationQuota, AiQuotaSummary };
+
+export interface ExtractedSubjectDraft {
+  name: string;
+  colorHex: string;
+  weight: number;
+  topics: string[];
+}
+
+export interface ExtractedStudyPlanDraft {
+  usageLogId: string;
+  modelTier: AiModelTier;
+  modelName: string;
+  sourceType: "TEXT" | "PDF";
+  extractedCharacters: number;
+  suggestedPlanName: string | null;
+  suggestedDescription: string | null;
+  suggestedExamDate: string | null;
+  subjects: ExtractedSubjectDraft[];
+}
+
+export interface ImportStudyPlanPayload {
+  name: string;
+  description: string | null;
+  examDate: string | null;
+  activate: boolean;
+  subjects: Array<{
+    name: string;
+    colorHex: string;
+    weight: number;
+    topics: Array<{
+      name: string;
+      externalQuestionsUrl: string | null;
+    }>;
+  }>;
+}
+
+export interface ImportStudyPlanResponse {
+  plan: StudyPlan;
+  subjectsCount: number;
+  topicsCount: number;
+}
+
 export const SUBJECT_COLOR_PRESETS = [
   "#2563EB",
   "#7C3AED",

@@ -151,10 +151,116 @@ function installAnalyticsMock(
   responses: Partial<Record<"week" | "month" | "quarter" | "year", MockAnalyticsPayload>>,
   requestedUrls?: string[],
   planType: "FREE" | "PRO" = "PRO",
+  mockExamConfig?: {
+    plans?: Array<{
+      id: string;
+      name: string;
+      description: string | null;
+      examDate: string | null;
+      active: boolean;
+      createdAt: string;
+      updatedAt: string;
+    }>;
+    initialMockExamsByPlan?: Record<
+      string,
+      Array<{
+        id: string;
+        planId: string;
+        title: string;
+        takenOn: string;
+        scoringMode: "CEBRASPE" | "MULTIPLE_CHOICE" | "CUSTOM";
+        wrongPenalty: number;
+        totalQuestions: number;
+        correctAnswers: number;
+        wrongAnswers: number;
+        blankAnswers: number;
+        rawScore: number;
+        netScore: number;
+        netPercentage: number;
+        durationMinutes: number | null;
+        notes: string | null;
+        createdAt: string;
+        updatedAt: string;
+      }>
+    >;
+    ai?: {
+      emailVerified?: boolean;
+      aiConfigured?: boolean;
+      analysisRemaining?: number;
+    };
+  },
 ) {
+  const mockPlans = mockExamConfig?.plans ?? [
+    {
+      id: "plan-default",
+      name: "Polícia Federal",
+      description: null,
+      examDate: null,
+      active: true,
+      createdAt: "2026-12-26T12:00:00Z",
+      updatedAt: "2026-12-26T12:00:00Z",
+    },
+  ];
+  const mockExamsStore = Object.values(mockExamConfig?.initialMockExamsByPlan ?? {}).flat();
+  const mockExamPosts: Array<Record<string, unknown>> = [];
+  const mockExamPuts: Array<{ id: string; body: Record<string, unknown> }> = [];
+  const mockExamDeletes: string[] = [];
+  const tacticalPlanRequests: Array<{ range: string }> = [];
+  const aiEmailVerified = mockExamConfig?.ai?.emailVerified ?? true;
+  const aiConfigured = mockExamConfig?.ai?.aiConfigured ?? true;
+  const analysisLimit = planType === "PRO" ? 60 : 3;
+  let analysisRemaining = mockExamConfig?.ai?.analysisRemaining ?? analysisLimit;
+
+  function computeServerMockExam(
+    id: string,
+    payload: {
+      planId: string;
+      title: string;
+      takenOn: string;
+      scoringMode: "CEBRASPE" | "MULTIPLE_CHOICE" | "CUSTOM";
+      wrongPenalty?: number | null;
+      totalQuestions: number;
+      correctAnswers: number;
+      wrongAnswers: number;
+      blankAnswers: number;
+      durationMinutes?: number | null;
+      notes?: string | null;
+    },
+  ) {
+    const penalty =
+      payload.scoringMode === "CEBRASPE"
+        ? 1
+        : payload.scoringMode === "MULTIPLE_CHOICE"
+          ? 0
+          : Number(payload.wrongPenalty ?? 0);
+    const rawScore = Number(payload.correctAnswers.toFixed(2));
+    const netScore = Number((payload.correctAnswers - penalty * payload.wrongAnswers).toFixed(2));
+    const netPercentage = Number(((netScore * 100) / payload.totalQuestions).toFixed(2));
+    return {
+      id,
+      planId: payload.planId,
+      title: payload.title,
+      takenOn: payload.takenOn,
+      scoringMode: payload.scoringMode,
+      wrongPenalty: penalty,
+      totalQuestions: payload.totalQuestions,
+      correctAnswers: payload.correctAnswers,
+      wrongAnswers: payload.wrongAnswers,
+      blankAnswers: payload.blankAnswers,
+      rawScore,
+      netScore,
+      netPercentage,
+      durationMinutes: payload.durationMinutes ?? null,
+      notes: payload.notes ?? null,
+      createdAt: "2026-12-30T12:00:00Z",
+      updatedAt: "2026-12-30T12:00:00Z",
+    };
+  }
+
   const adapter: AxiosAdapter = async (config: InternalAxiosRequestConfig) => {
     const method = (config.method ?? "get").toUpperCase();
     const url = config.url ?? "";
+    const body = typeof config.data === "string" ? JSON.parse(config.data) : config.data;
 
     const reply = (status: number, data: unknown) => {
       if (status >= 400) {
@@ -176,7 +282,67 @@ function installAnalyticsMock(
     };
 
     if (method === "GET" && url === "/api/v1/auth/me") {
-      return reply(200, { ...SAMPLE_USER, planType });
+      return reply(200, { ...SAMPLE_USER, planType, emailVerified: aiEmailVerified });
+    }
+
+    if (method === "GET" && url === "/api/v1/ai/quota") {
+      return reply(200, {
+        planType,
+        emailVerified: aiEmailVerified,
+        aiConfigured,
+        usageMonth: "2026-12",
+        resetsAt: "2027-01-01T00:00:00Z",
+        modelTier: planType === "PRO" ? "STANDARD" : "ECONOMIC",
+        modelName: planType === "PRO" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite",
+        editalExtraction: {
+          used: 0,
+          limit: planType === "PRO" ? 20 : 1,
+          remaining: planType === "PRO" ? 20 : 1,
+        },
+        analysis: {
+          used: Math.max(0, analysisLimit - analysisRemaining),
+          limit: analysisLimit,
+          remaining: analysisRemaining,
+        },
+      });
+    }
+
+    if (method === "POST" && url.startsWith("/api/v1/ai/tactical-plan")) {
+      const rangeParam =
+        typeof config.params?.range === "string" ? config.params.range : "week";
+      tacticalPlanRequests.push({ range: rangeParam });
+      analysisRemaining = Math.max(0, analysisRemaining - 1);
+      return reply(200, {
+        usageLogId: "log-tactical-1",
+        modelTier: planType === "PRO" ? "STANDARD" : "ECONOMIC",
+        modelName: planType === "PRO" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite",
+        range: rangeParam.toUpperCase(),
+        headline: "Reforce Direito Penal em blocos menores",
+        summary: "Direito Penal está com 50% de acerto e exige prioridade na semana.",
+        priorities: [
+          {
+            subjectName: "Direito Penal",
+            action: "Revisar Teoria do Crime com baterias de 20 questões",
+            reason: "Menor taxa de acerto do ranking (50%)",
+            suggestedHoursPercentage: 45,
+          },
+        ],
+        weeklyActions: [
+          "Inserir pausa curta a cada 50 minutos contínuos.",
+          "Concentrar questões de Penal no início do dia.",
+        ],
+        fatigueGuidance: "Ative ciclos de 50/10 para evitar queda após 60 min.",
+        metricsSnapshot: {
+          totalHours: 3.5,
+          averageQuestionsPerHour: 25.71,
+          criticalTopicsCount: 1,
+          dueReviewsCount: 1,
+          fatigueLevel: "NORMAL",
+          activePlanName: "Polícia Federal",
+          daysUntilExam: 30,
+          latestMockExamNetPercentage: 72.5,
+        },
+      });
     }
 
     if (method === "GET" && url === "/api/v1/users/me/entitlements") {
@@ -211,10 +377,113 @@ function installAnalyticsMock(
       return reply(200, payload);
     }
 
+    if (method === "GET" && url === "/api/v1/plans") {
+      return reply(200, mockPlans);
+    }
+
+    if (method === "GET" && url === "/api/v1/mock-exams") {
+      const requestedPlanId =
+        typeof config.params?.planId === "string" ? config.params.planId : undefined;
+      const targetPlan = requestedPlanId
+        ? mockPlans.find((p) => p.id === requestedPlanId)
+        : mockPlans.find((p) => p.active) ?? mockPlans[0];
+      if (!targetPlan) {
+        return reply(200, {
+          planId: null,
+          planName: null,
+          planExamDate: null,
+          daysUntilExam: null,
+          totalMockExams: 0,
+          latestNetScore: null,
+          bestNetScore: null,
+          averageNetPercentage: null,
+          scoreDeltaSinceFirst: null,
+          items: [],
+        });
+      }
+      const planItems = mockExamsStore
+        .filter((item) => item.planId === targetPlan.id)
+        .sort((a, b) => a.takenOn.localeCompare(b.takenOn));
+      const daysUntilExam = targetPlan.examDate
+        ? Math.round(
+            (Date.parse(`${targetPlan.examDate}T00:00:00Z`) -
+              Date.parse("2026-12-30T00:00:00Z")) /
+              86_400_000,
+          )
+        : null;
+      const latestNetScore = planItems.at(-1)?.netScore ?? null;
+      const bestNetScore =
+        planItems.length > 0 ? Math.max(...planItems.map((i) => i.netScore)) : null;
+      const avgPct =
+        planItems.length > 0
+          ? Number(
+              (
+                planItems.reduce((sum, item) => sum + item.netPercentage, 0) /
+                planItems.length
+              ).toFixed(2),
+            )
+          : null;
+      const delta =
+        planItems.length >= 2 && latestNetScore !== null
+          ? Number((latestNetScore - planItems[0].netScore).toFixed(2))
+          : null;
+
+      return reply(200, {
+        planId: targetPlan.id,
+        planName: targetPlan.name,
+        planExamDate: targetPlan.examDate,
+        daysUntilExam,
+        totalMockExams: planItems.length,
+        latestNetScore,
+        bestNetScore,
+        averageNetPercentage: avgPct,
+        scoreDeltaSinceFirst: delta,
+        items: planItems,
+      });
+    }
+
+    if (method === "POST" && url === "/api/v1/mock-exams") {
+      mockExamPosts.push(body as Record<string, unknown>);
+      const created = computeServerMockExam(
+        `exam-${mockExamsStore.length + 1}`,
+        body as Parameters<typeof computeServerMockExam>[1],
+      );
+      mockExamsStore.push(created);
+      return reply(201, created);
+    }
+
+    const mockExamIdMatch = url.match(/^\/api\/v1\/mock-exams\/([^/]+)$/);
+    if (method === "PUT" && mockExamIdMatch) {
+      const targetId = mockExamIdMatch[1];
+      mockExamPuts.push({ id: targetId, body: body as Record<string, unknown> });
+      const idx = mockExamsStore.findIndex((item) => item.id === targetId);
+      if (idx < 0) {
+        return reply(404, { detail: "Simulado não encontrado." });
+      }
+      const updated = computeServerMockExam(
+        targetId,
+        body as Parameters<typeof computeServerMockExam>[1],
+      );
+      mockExamsStore[idx] = updated;
+      return reply(200, updated);
+    }
+
+    if (method === "DELETE" && mockExamIdMatch) {
+      const targetId = mockExamIdMatch[1];
+      mockExamDeletes.push(targetId);
+      const idx = mockExamsStore.findIndex((item) => item.id === targetId);
+      if (idx < 0) {
+        return reply(404, { detail: "Simulado não encontrado." });
+      }
+      mockExamsStore.splice(idx, 1);
+      return reply(204, undefined);
+    }
+
     return reply(404, { detail: `Rota não mapeada: ${method} ${url}` });
   };
 
   apiClient.defaults.adapter = adapter;
+  return { mockExamPosts, mockExamPuts, mockExamDeletes, tacticalPlanRequests };
 }
 
 function renderAnalyticsRoute() {
@@ -521,5 +790,291 @@ describe("Tela Desempenho (DAS-04)", () => {
         name: /evolução combinada de horas líquidas e acerto/i,
       }),
     ).toBeInTheDocument();
+  }, 15000);
+
+  it("exibe evolução de simulados até examDate do edital, valida e executa CRUD completo com critério Cebraspe/Custom em /desempenho", async () => {
+    const tracker = installAnalyticsMock({ week: WEEK_ANALYTICS }, undefined, "FREE", {
+      plans: [
+        {
+          id: "plan-pf",
+          name: "Polícia Federal",
+          description: null,
+          examDate: "2027-02-13",
+          active: true,
+          createdAt: "2026-12-26T12:00:00Z",
+          updatedAt: "2026-12-26T12:00:00Z",
+        },
+        {
+          id: "plan-prf",
+          name: "PRF",
+          description: null,
+          examDate: null,
+          active: false,
+          createdAt: "2026-12-26T12:00:00Z",
+          updatedAt: "2026-12-26T12:00:00Z",
+        },
+      ],
+      initialMockExamsByPlan: {
+        "plan-pf": [
+          {
+            id: "exam-1",
+            planId: "plan-pf",
+            title: "Simulado PF #01",
+            takenOn: "2026-12-15",
+            scoringMode: "CEBRASPE",
+            wrongPenalty: 1.0,
+            totalQuestions: 120,
+            correctAnswers: 78,
+            wrongAnswers: 24,
+            blankAnswers: 18,
+            rawScore: 78,
+            netScore: 54,
+            netPercentage: 45,
+            durationMinutes: 240,
+            notes: "Primeiro simulado",
+            createdAt: "2026-12-15T15:00:00Z",
+            updatedAt: "2026-12-15T15:00:00Z",
+          },
+        ],
+      },
+    });
+
+    renderAnalyticsRoute();
+
+    const mockSection = await screen.findByRole("region", {
+      name: /evolução de simulados/i,
+    });
+    expect(
+      await within(mockSection).findByText(/faltam 45 dias para a prova/i),
+    ).toBeInTheDocument();
+    expect(within(mockSection).getByText("Simulado PF #01")).toBeInTheDocument();
+    expect(within(mockSection).getAllByText(/54,00/).length).toBeGreaterThanOrEqual(1);
+
+    const chartRegion = within(mockSection).getByRole("region", {
+      name: /gráfico de evolução dos simulados/i,
+    });
+    expect(chartRegion.querySelector(".recharts-wrapper, .recharts-responsive-container")).not.toBeNull();
+
+    // Abre modal para registrar segundo simulado com penalidade personalizada 0.25
+    fireEvent.click(within(mockSection).getByRole("button", { name: /registrar simulado/i }));
+    const dialog = await screen.findByRole("dialog", { name: /registrar simulado/i });
+
+    fireEvent.change(within(dialog).getByLabelText(/título do simulado/i), {
+      target: { value: "Simulado PF #02" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/critério de pontuação/i), {
+      target: { value: "CUSTOM" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/penalidade por erro/i), {
+      target: { value: "0.25" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/total de questões/i), {
+      target: { value: "100" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^acertos$/i), {
+      target: { value: "80" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^erros$/i), {
+      target: { value: "12" },
+    });
+    // Testa validação de campo vazio sem coerção silenciosa para 0
+    fireEvent.change(within(dialog).getByLabelText(/em branco/i), {
+      target: { value: "" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /salvar simulado/i }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      /inteiros não negativos/i,
+    );
+    expect(tracker.mockExamPosts).toHaveLength(0);
+
+    // Testa soma inconsistente (5 em branco -> soma 97 != 100)
+    fireEvent.change(within(dialog).getByLabelText(/em branco/i), {
+      target: { value: "5" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /salvar simulado/i }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      /soma de acertos, erros e em branco deve ser igual ao total/i,
+    );
+    expect(tracker.mockExamPosts).toHaveLength(0);
+
+    // Testa penalidade personalizada com 4 casas decimais (0.3333) e depois corrige para 0.25
+    fireEvent.change(within(dialog).getByLabelText(/penalidade por erro/i), {
+      target: { value: "0.3333" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/em branco/i), {
+      target: { value: "8" },
+    });
+    expect(within(dialog).getByText(/nota líquida prevista: 76,00/i)).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText(/penalidade por erro/i), {
+      target: { value: "0.25" },
+    });
+    expect(within(dialog).getByText(/nota líquida prevista: 77,00/i)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /salvar simulado/i }));
+
+    await waitFor(() => {
+      expect(tracker.mockExamPosts).toHaveLength(1);
+    });
+    expect(tracker.mockExamPosts[0]).toMatchObject({
+      planId: "plan-pf",
+      title: "Simulado PF #02",
+      scoringMode: "CUSTOM",
+      wrongPenalty: 0.25,
+      totalQuestions: 100,
+      correctAnswers: 80,
+      wrongAnswers: 12,
+      blankAnswers: 8,
+    });
+    expect(await within(mockSection).findByText("Simulado PF #02")).toBeInTheDocument();
+
+    // Edita primeiro simulado
+    const exam1Row = within(mockSection).getByText("Simulado PF #01").closest("li");
+    expect(exam1Row).not.toBeNull();
+    fireEvent.click(within(exam1Row as HTMLElement).getByRole("button", { name: /^editar$/i }));
+    const editDialog = await screen.findByRole("dialog", { name: /editar simulado/i });
+    fireEvent.change(within(editDialog).getByLabelText(/título do simulado/i), {
+      target: { value: "Simulado PF #01 Revisado" },
+    });
+    fireEvent.click(within(editDialog).getByRole("button", { name: /salvar alterações/i }));
+    await waitFor(() => {
+      expect(tracker.mockExamPuts).toHaveLength(1);
+    });
+    expect(await within(mockSection).findByText("Simulado PF #01 Revisado")).toBeInTheDocument();
+
+    // Exclui primeiro simulado em 2 cliques
+    const updatedRow = within(mockSection).getByText("Simulado PF #01 Revisado").closest("li");
+    fireEvent.click(within(updatedRow as HTMLElement).getByRole("button", { name: /^excluir$/i }));
+    fireEvent.click(
+      within(updatedRow as HTMLElement).getByRole("button", { name: /confirmar exclusão/i }),
+    );
+    await waitFor(() => {
+      expect(tracker.mockExamDeletes).toEqual(["exam-1"]);
+    });
+    expect(within(mockSection).queryByText("Simulado PF #01 Revisado")).not.toBeInTheDocument();
+
+    // Troca filtro para Edital PRF sem examDate -> exibe estado sem data de prova definida
+    fireEvent.change(within(mockSection).getByLabelText(/edital dos simulados/i), {
+      target: { value: "plan-prf" },
+    });
+    expect(
+      await within(mockSection).findByText(/sem data de prova definida/i),
+    ).toBeInTheDocument();
+  }, 15000);
+
+  it("mantém o painel de Simulados disponível mesmo quando /api/v1/analytics falha inicialmente", async () => {
+    installAnalyticsMock({}, undefined, "FREE", {
+      plans: [
+        {
+          id: "plan-pf",
+          name: "Polícia Federal",
+          description: null,
+          examDate: null,
+          active: true,
+          createdAt: "2026-12-26T12:00:00Z",
+          updatedAt: "2026-12-26T12:00:00Z",
+        },
+      ],
+    });
+
+    renderAnalyticsRoute();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/erro ao consultar métricas/i);
+    expect(
+      await screen.findByRole("region", { name: /evolução de simulados/i }),
+    ).toBeInTheDocument();
+  }, 15000);
+
+  it("gera plano tático semanal com IA em /desempenho e bloqueia quando sem sessões ou sem e-mail verificado", async () => {
+    const tracker = installAnalyticsMock({ week: WEEK_ANALYTICS }, undefined, "FREE", {
+      ai: { emailVerified: true, analysisRemaining: 3 },
+    });
+
+    const firstRender = renderAnalyticsRoute();
+
+    const copilotSection = await screen.findByRole("region", {
+      name: /copiloto tático com ia/i,
+    });
+    expect(within(copilotSection).getByText(/3 restantes neste mês \(3\/3\)/i)).toBeInTheDocument();
+
+    fireEvent.click(within(copilotSection).getByRole("button", { name: /gerar roteiro tático/i }));
+
+    expect(
+      await within(copilotSection).findByText("Reforce Direito Penal em blocos menores"),
+    ).toBeInTheDocument();
+    expect(within(copilotSection).getByText("Direito Penal")).toBeInTheDocument();
+    expect(within(copilotSection).getByText(/45%/)).toBeInTheDocument();
+    expect(
+      within(copilotSection).getByText(/inserir pausa curta a cada 50 minutos contínuos/i),
+    ).toBeInTheDocument();
+    expect(
+      within(copilotSection).getByText(/2 restantes neste mês \(2\/3\)/i),
+    ).toBeInTheDocument();
+    expect(tracker.tacticalPlanRequests).toEqual([{ range: "week" }]);
+    expect(within(copilotSection).getByRole("button", { name: /roteiro gerado/i })).toBeDisabled();
+
+    firstRender.unmount();
+
+    // 1. E-mail não verificado bloqueia mesmo quando já existem sessões registradas
+    installAnalyticsMock({ week: WEEK_ANALYTICS }, undefined, "FREE", {
+      ai: { emailVerified: false, analysisRemaining: 3 },
+    });
+    const unverifiedRender = renderAnalyticsRoute();
+    const unverifiedCopilot = await screen.findByRole("region", {
+      name: /copiloto tático com ia/i,
+    });
+    expect(
+      within(unverifiedCopilot).getByText(/confirme seu e-mail para liberar/i),
+    ).toBeInTheDocument();
+    expect(
+      within(unverifiedCopilot).getByRole("button", { name: /gerar roteiro tático/i }),
+    ).toBeDisabled();
+    unverifiedRender.unmount();
+
+    // 2. E-mail verificado mas sem sessões no período -> orienta registrar sessão
+    installAnalyticsMock(
+      {
+        week: {
+          ...WEEK_ANALYTICS,
+          totalDurationSeconds: 0,
+          totalHours: 0,
+          totalQuestionsAttempted: 0,
+          totalQuestionsCorrect: 0,
+          averageQuestionsPerHour: 0,
+          subjectAccuracy: [],
+        },
+      },
+      undefined,
+      "FREE",
+      { ai: { emailVerified: true, analysisRemaining: 3 } },
+    );
+    const emptyRender = renderAnalyticsRoute();
+    const emptyCopilot = await screen.findByRole("region", {
+      name: /copiloto tático com ia/i,
+    });
+    expect(
+      within(emptyCopilot).getByText(/registre ao menos uma sessão/i),
+    ).toBeInTheDocument();
+    expect(
+      within(emptyCopilot).getByRole("button", { name: /gerar roteiro tático/i }),
+    ).toBeDisabled();
+    emptyRender.unmount();
+
+    // 3. Cota mensal esgotada no Free exibe aviso + botão Assinar Pro no bloco de IA
+    installAnalyticsMock({ week: WEEK_ANALYTICS }, undefined, "FREE", {
+      ai: { emailVerified: true, analysisRemaining: 0 },
+    });
+    renderAnalyticsRoute();
+    const exhaustedCopilot = await screen.findByRole("region", {
+      name: /copiloto tático com ia/i,
+    });
+    expect(
+      within(exhaustedCopilot).getByText(/cota mensal de análises por ia esgotada/i),
+    ).toBeInTheDocument();
+    expect(
+      within(exhaustedCopilot).getByRole("button", { name: /assinar pro/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(exhaustedCopilot).getByRole("button", { name: /gerar roteiro tático/i }),
+    ).toBeDisabled();
   }, 15000);
 });

@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.aprovaflow.common.exception.BusinessRuleException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -104,5 +106,53 @@ class UserTest {
                 .isInstanceOf(BusinessRuleException.class);
         assertThatThrownBy(() -> user.updateProfile("Maria", 10081, later))
                 .isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    void tracksEmailVerificationDefaultsAndSupportsLocalPasswordReset() {
+        User local = User.createLocal("Maria", "maria@example.com", BCRYPT_HASH, NOW);
+        User google = User.createGoogle("João", "joao@example.com", NOW);
+
+        assertThat(local.isEmailVerified()).isFalse();
+        assertThat(google.isEmailVerified()).isTrue();
+
+        Instant verifiedAt = NOW.plusSeconds(300);
+        local.markEmailVerified(verifiedAt);
+        assertThat(local.isEmailVerified()).isTrue();
+        assertThat(local.getUpdatedAt()).isEqualTo(verifiedAt);
+
+        String newHash = "$2a$10$7EqJtq98hPqEX7fNZaFWoOhi5R0nH7s2k5h0bM7X3bZ6y3e2yQ5aW";
+        Instant resetAt = verifiedAt.plusSeconds(600);
+        local.resetLocalPassword(newHash, resetAt);
+        assertThat(local.getPasswordHash()).isEqualTo(newHash);
+        assertThat(local.getUpdatedAt()).isEqualTo(resetAt);
+
+        assertThatThrownBy(() -> local.resetLocalPassword("   ", resetAt.plusSeconds(10)))
+                .isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> google.resetLocalPassword(newHash, resetAt))
+                .isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    void recalculatesStreakDeterministicallyFromRemainingStudyDates() {
+        User user = User.createLocal("Maria", "maria@example.com", BCRYPT_HASH, NOW);
+        user.registerStudySession(LocalDate.of(2026, 12, 26), NOW);
+        assertThat(user.getCurrentStreakDays()).isEqualTo(1);
+
+        Instant later = NOW.plusSeconds(120);
+        user.recalculateStudyStreak(
+                List.of(
+                        LocalDate.of(2026, 12, 28),
+                        LocalDate.of(2026, 12, 27),
+                        LocalDate.of(2026, 12, 27),
+                        LocalDate.of(2026, 12, 25)),
+                later);
+        assertThat(user.getCurrentStreakDays()).isEqualTo(2);
+        assertThat(user.getLastStudyDate()).isEqualTo(LocalDate.of(2026, 12, 28));
+        assertThat(user.getUpdatedAt()).isEqualTo(later);
+
+        user.recalculateStudyStreak(List.of(), later.plusSeconds(60));
+        assertThat(user.getCurrentStreakDays()).isZero();
+        assertThat(user.getLastStudyDate()).isNull();
     }
 }

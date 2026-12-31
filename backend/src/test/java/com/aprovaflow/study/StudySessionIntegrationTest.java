@@ -2,7 +2,9 @@ package com.aprovaflow.study;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -294,6 +296,211 @@ class StudySessionIntegrationTest {
                 .andExpect(jsonPath("$.fatigueAlert.currentAccuracyRate").value(60.0))
                 .andExpect(jsonPath("$.fatigueAlert.accuracyDropPoints").value(30.0))
                 .andExpect(jsonPath("$.fatigueAlert.message").isNotEmpty());
+    }
+
+    @Test
+    void editsAndDeletesSessionsRecalculatingReviewsStreakAndEnforcingFreeVsProWindow()
+            throws Exception {
+        Session studentA = registerAndLogin("Ana", "ana-evl03@example.com", "SenhaAna!2026");
+        Session studentB = registerAndLogin("Bruno", "bruno-evl03@example.com", "SenhaBruno!2026");
+
+        UUID planId = createPlan(studentA.accessToken(), "Polícia Federal");
+        UUID subjectId = createSubject(studentA.accessToken(), planId, "Direito Penal", "#DC2626", 3);
+        UUID topic1 = createTopic(studentA.accessToken(), subjectId, "Teoria do Crime");
+        UUID topic2 = createTopic(studentA.accessToken(), subjectId, "Penas");
+
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        Instant oldFinished = now.minusSeconds(10L * 86400L);
+        Instant yesterdayFinished = now.minusSeconds(86400L);
+        Instant todayFinished = now.minusSeconds(1800L);
+
+        String oldJson = mockMvc.perform(post("/api/v1/sessions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "topicId": "%s",
+                                  "studyType": "THEORY",
+                                  "durationSeconds": 1200,
+                                  "questionsAttempted": 0,
+                                  "questionsCorrect": 0,
+                                  "startedAt": "%s",
+                                  "finishedAt": "%s"
+                                }
+                                """.formatted(topic2, oldFinished.minusSeconds(1200), oldFinished)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        UUID oldSessionId = UUID.fromString(objectMapper.readTree(oldJson).get("session").get("id").asText());
+
+        String s1Json = mockMvc.perform(post("/api/v1/sessions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "topicId": "%s",
+                                  "studyType": "QUESTIONS",
+                                  "durationSeconds": 1800,
+                                  "questionsAttempted": 10,
+                                  "questionsCorrect": 9,
+                                  "startedAt": "%s",
+                                  "finishedAt": "%s"
+                                }
+                                """.formatted(topic1, yesterdayFinished.minusSeconds(1800), yesterdayFinished)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        UUID s1Id = UUID.fromString(objectMapper.readTree(s1Json).get("session").get("id").asText());
+
+        String s2Json = mockMvc.perform(post("/api/v1/sessions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "topicId": "%s",
+                                  "studyType": "QUESTIONS",
+                                  "durationSeconds": 900,
+                                  "questionsAttempted": 10,
+                                  "questionsCorrect": 4,
+                                  "startedAt": "%s",
+                                  "finishedAt": "%s"
+                                }
+                                """.formatted(topic1, todayFinished.minusSeconds(900), todayFinished)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.currentStreakDays").value(2))
+                .andExpect(jsonPath("$.reviewSchedule.status").value("CRITICAL"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        UUID s2Id = UUID.fromString(objectMapper.readTree(s2Json).get("session").get("id").asText());
+
+        // GET /api/v1/sessions no plano Free lista apenas os últimos 7 dias e já traz tópico/matéria/edital
+        mockMvc.perform(get("/api/v1/sessions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].topicName").value("Teoria do Crime"))
+                .andExpect(jsonPath("$[0].subjectName").value("Direito Penal"))
+                .andExpect(jsonPath("$[0].subjectColorHex").value("#DC2626"))
+                .andExpect(jsonPath("$[0].planName").value("Polícia Federal"));
+
+        // Isolamento 404 anti-enumeração para outro estudante
+        mockMvc.perform(patch("/api/v1/sessions/" + s2Id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentB.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"questionsAttempted\":10,\"questionsCorrect\":8}"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        mockMvc.perform(delete("/api/v1/sessions/" + s2Id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentB.accessToken()))
+                .andExpect(status().isNotFound());
+
+        // Free bloqueia editar/excluir sessão antiga (> 7 dias) com 422
+        mockMvc.perform(patch("/api/v1/sessions/" + oldSessionId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"durationSeconds\":1500}"))
+                .andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(delete("/api/v1/sessions/" + oldSessionId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                .andExpect(status().isUnprocessableEntity());
+
+        // PATCH de sessão recente recalcula revisão (CRITICAL 40% -> MASTERED 90%) mantendo streak = 2
+        // e reajusta startedAt proporcionalmente quando apenas durationSeconds é alterado
+        mockMvc.perform(patch("/api/v1/sessions/" + s2Id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "questionsAttempted": 10,
+                                  "questionsCorrect": 9,
+                                  "durationSeconds": 1200
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.session.durationSeconds").value(1200))
+                .andExpect(jsonPath("$.session.startedAt").value(todayFinished.minusSeconds(1200).toString()))
+                .andExpect(jsonPath("$.session.finishedAt").value(todayFinished.toString()))
+                .andExpect(jsonPath("$.session.topicName").value("Teoria do Crime"))
+                .andExpect(jsonPath("$.reviewSchedule.status").value("MASTERED"))
+                .andExpect(jsonPath("$.reviewSchedule.accuracyRate").value(90.0))
+                .andExpect(jsonPath("$.currentStreakDays").value(2));
+
+        mockMvc.perform(get("/api/v1/reviews")
+                        .param("status", "MASTERED")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].topicId").value(topic1.toString()))
+                .andExpect(jsonPath("$.items[0].status").value("MASTERED"))
+                .andExpect(jsonPath("$.items[0].accuracyRate").value(90.0))
+                .andExpect(jsonPath("$.counts.mastered").value(1))
+                .andExpect(jsonPath("$.counts.critical").value(0));
+
+        mockMvc.perform(get("/api/v1/reviews")
+                        .param("status", "CRITICAL")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0))
+                .andExpect(jsonPath("$.counts.critical").value(0));
+
+        // DELETE de s2 faz topic1 regredir para s1 (90%) e reduz streak para 1
+        mockMvc.perform(delete("/api/v1/sessions/" + s2Id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deletedSessionId").value(s2Id.toString()))
+                .andExpect(jsonPath("$.currentStreakDays").value(1))
+                .andExpect(jsonPath("$.lastStudyDate").value(LocalDate.ofInstant(yesterdayFinished, ZoneOffset.UTC).toString()));
+
+        // DELETE de s1 remove a última sessão do topic1 -> review_schedule de topic1 é apagado
+        mockMvc.perform(delete("/api/v1/sessions/" + s1Id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentStreakDays").value(1));
+        assertThat(reviewScheduleRepository.findByTopicIdAndUserId(topic1, studentA.userId())).isEmpty();
+
+        mockMvc.perform(get("/api/v1/reviews")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].topicId").value(topic2.toString()))
+                .andExpect(jsonPath("$.counts.mastered").value(0))
+                .andExpect(jsonPath("$.counts.attention").value(1));
+
+        // Upgrade para PRO libera edição e exclusão da sessão de 10 dias atrás (e ao excluir zera ofensiva e reviews)
+        User proStudent = userRepository.findById(studentA.userId()).orElseThrow();
+        proStudent.updatePlanType(PlanType.PRO, Instant.now());
+        userRepository.saveAndFlush(proStudent);
+
+        mockMvc.perform(get("/api/v1/sessions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+
+        mockMvc.perform(patch("/api/v1/sessions/" + oldSessionId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"durationSeconds\":1500}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.session.durationSeconds").value(1500));
+
+        mockMvc.perform(delete("/api/v1/sessions/" + oldSessionId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentStreakDays").value(0))
+                .andExpect(jsonPath("$.lastStudyDate").isEmpty());
+
+        assertThat(reviewScheduleRepository.findByTopicIdAndUserId(topic2, studentA.userId())).isEmpty();
+
+        mockMvc.perform(get("/api/v1/reviews")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentA.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0))
+                .andExpect(jsonPath("$.counts.critical").value(0))
+                .andExpect(jsonPath("$.counts.attention").value(0))
+                .andExpect(jsonPath("$.counts.mastered").value(0));
     }
 
     private UUID createPlan(String accessToken, String name) throws Exception {

@@ -16,6 +16,7 @@ import { useProCheckout } from "@/auth/useProCheckout";
 import type { PlanEntitlements } from "@/auth/types";
 import { SubjectCyclePanel } from "@/components/plans/SubjectCyclePanel";
 import { TopicsPanel } from "@/components/plans/TopicsPanel";
+import { AiEditalExtractorPanel } from "@/components/plans/AiEditalExtractorPanel";
 import { Button } from "@/components/ui/button";
 import { PageLoadingSkeleton } from "@/components/ui/PageLoadingSkeleton";
 import { extractApiErrorMessage } from "@/lib/api";
@@ -24,6 +25,7 @@ import {
   createStudyPlan,
   createStudyPlanFromTemplate,
   deleteStudyPlan,
+  getAiQuota,
   listStudyPlans,
   listSubjects,
   listTopics,
@@ -31,6 +33,8 @@ import {
   updateStudyPlan,
 } from "@/plans/studyPlansApi";
 import type {
+  AiQuotaSummary,
+  ImportStudyPlanResponse,
   StudyPlan,
   StudyPlanTemplateType,
   Subject,
@@ -95,6 +99,9 @@ export function StudyPlansPage() {
   const [mergeDescriptionInput, setMergeDescriptionInput] = useState("");
   const [mergeActivate, setMergeActivate] = useState(false);
   const [mergeSummaryBanner, setMergeSummaryBanner] = useState<string | null>(null);
+  const [aiQuota, setAiQuota] = useState<AiQuotaSummary | null>(null);
+  const [aiExtractorOpen, setAiExtractorOpen] = useState(false);
+  const [aiImportBanner, setAiImportBanner] = useState<string | null>(null);
 
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId) ?? null;
   const selectedSubject =
@@ -102,6 +109,33 @@ export function StudyPlansPage() {
   const isFreePlan = (entitlements?.planType ?? user?.planType) !== "PRO";
   const maxFreePlans = entitlements?.maxPlans ?? 1;
   const canCreateMorePlans = !isFreePlan || plans.length < maxFreePlans;
+  const isAiEmailUnverified = aiQuota
+    ? !aiQuota.emailVerified
+    : user?.emailVerified === false;
+  const isAiUnavailable = aiQuota ? !aiQuota.aiConfigured : false;
+  const isAiQuotaExhausted = aiQuota ? aiQuota.editalExtraction.remaining <= 0 : false;
+  const canStartAiExtraction =
+    canCreateMorePlans && !isAiEmailUnverified && !isAiUnavailable && !isAiQuotaExhausted;
+  const aiExtractionBlockReason = !canCreateMorePlans
+    ? "Limite de 1 edital do plano Free atingido. Exclua ou atualize para o plano Pro."
+    : isAiEmailUnverified
+      ? "Confirme seu e-mail para liberar a extração por IA."
+      : isAiUnavailable
+        ? "Extração por IA indisponível no momento no servidor."
+        : isAiQuotaExhausted
+          ? "Cota mensal de extrações por IA esgotada para este mês UTC."
+          : null;
+
+  const refreshAiQuota = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const loaded = await getAiQuota(signal);
+      if (!signal?.aborted) {
+        setAiQuota(loaded);
+      }
+    } catch {
+      // Mantém página utilizável mesmo se /api/v1/ai/quota não estiver disponível.
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -114,8 +148,9 @@ export function StudyPlansPage() {
       .catch(() => {
         // Usa user.planType do AuthContext caso /me/entitlements não esteja disponível.
       });
+    void refreshAiQuota(controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [refreshAiQuota]);
 
   const refreshPlans = useCallback(
     async (preferredPlanId?: string | null, signal?: AbortSignal) => {
@@ -232,6 +267,8 @@ export function StudyPlansPage() {
   function openCreatePlanForm() {
     setErrorMessage(null);
     setConfirmDeletePlanId(null);
+    setAiExtractorOpen(false);
+    setMergeFormOpen(false);
     setPlanNameInput("");
     setPlanDescriptionInput("");
     setPlanExamDateInput("");
@@ -241,6 +278,8 @@ export function StudyPlansPage() {
   function openEditPlanForm(plan: StudyPlan) {
     setErrorMessage(null);
     setConfirmDeletePlanId(null);
+    setAiExtractorOpen(false);
+    setMergeFormOpen(false);
     setPlanNameInput(plan.name);
     setPlanDescriptionInput(plan.description ?? "");
     setPlanExamDateInput(plan.examDate ?? "");
@@ -250,6 +289,7 @@ export function StudyPlansPage() {
   async function handleTemplateClick(type: StudyPlanTemplateType) {
     setErrorMessage(null);
     setConfirmDeletePlanId(null);
+    setAiExtractorOpen(false);
     setCreatingTemplate(type);
     try {
       const created = await createStudyPlanFromTemplate(type);
@@ -324,12 +364,31 @@ export function StudyPlansPage() {
   function openMergeForm() {
     setErrorMessage(null);
     setMergeSummaryBanner(null);
+    setAiImportBanner(null);
+    setAiExtractorOpen(false);
     setPlanFormMode("closed");
     setMergeSelectedPlanIds([]);
     setMergeNameInput("");
     setMergeDescriptionInput("");
     setMergeActivate(false);
     setMergeFormOpen(true);
+  }
+
+  function openAiExtractor() {
+    setErrorMessage(null);
+    setAiImportBanner(null);
+    setMergeFormOpen(false);
+    setPlanFormMode("closed");
+    setAiExtractorOpen(true);
+  }
+
+  async function handleAiImported(result: ImportStudyPlanResponse) {
+    setAiExtractorOpen(false);
+    setAiImportBanner(
+      `Edital "${result.plan.name}" importado com ${result.subjectsCount} matérias e ${result.topicsCount} tópicos.`,
+    );
+    await refreshPlans(result.plan.id);
+    await refreshAiQuota();
   }
 
   function toggleMergePlanSelection(planId: string) {
@@ -393,6 +452,15 @@ export function StudyPlansPage() {
           )}
           <Button
             type="button"
+            variant="outline"
+            onClick={openAiExtractor}
+            disabled={busyPlanAction || !canStartAiExtraction}
+          >
+            <Sparkles className="size-4" aria-hidden="true" />
+            Extrair edital com IA
+          </Button>
+          <Button
+            type="button"
             variant="default"
             onClick={openCreatePlanForm}
             disabled={busyPlanAction || !canCreateMorePlans}
@@ -402,6 +470,49 @@ export function StudyPlansPage() {
           </Button>
         </div>
       </div>
+
+      {canCreateMorePlans && isAiEmailUnverified && (
+        <div
+          role="region"
+          aria-label="Verificação de e-mail para IA"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-foreground"
+        >
+          Confirme seu e-mail para liberar a extração por IA e montar seu ciclo automaticamente.
+        </div>
+      )}
+
+      {canCreateMorePlans && !isAiEmailUnverified && isAiUnavailable && (
+        <div
+          role="region"
+          aria-label="Disponibilidade da IA"
+          className="rounded-lg border border-border bg-secondary/40 px-4 py-2.5 text-sm text-muted-foreground"
+        >
+          Extração por IA indisponível no momento no servidor. Você pode continuar criando via template ou manualmente.
+        </div>
+      )}
+
+      {canCreateMorePlans && !isAiEmailUnverified && !isAiUnavailable && isAiQuotaExhausted && (
+        <div
+          role="region"
+          aria-label="Cota mensal de extração por IA atingida"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-foreground"
+        >
+          <span>
+            Cota mensal de extrações por IA esgotada ({aiQuota?.editalExtraction.used}/{aiQuota?.editalExtraction.limit}). {isFreePlan ? "Faça upgrade para o plano Pro para ampliar sua cota mensal." : "Sua cota renova no próximo mês UTC."}
+          </span>
+          {isFreePlan && (
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              disabled={startingCheckout}
+              onClick={() => void startCheckout()}
+            >
+              {startingCheckout ? "Abrindo checkout..." : "Assinar Pro"}
+            </Button>
+          )}
+        </div>
+      )}
 
       {!canCreateMorePlans && (
         <div
@@ -442,6 +553,15 @@ export function StudyPlansPage() {
         </div>
       )}
 
+      {aiImportBanner && (
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-foreground"
+        >
+          {aiImportBanner}
+        </div>
+      )}
+
       {mergeSummaryBanner && (
         <div
           role="status"
@@ -458,6 +578,19 @@ export function StudyPlansPage() {
         >
           {errorMessage}
         </div>
+      )}
+
+      {aiExtractorOpen && (
+        <AiEditalExtractorPanel
+          quota={aiQuota}
+          hasExistingPlans={plans.length > 0}
+          canStartExtraction={canStartAiExtraction}
+          extractionBlockReason={aiExtractionBlockReason}
+          onQuotaChanged={() => refreshAiQuota()}
+          onImported={handleAiImported}
+          onClose={() => setAiExtractorOpen(false)}
+          onError={setErrorMessage}
+        />
       )}
 
       <section

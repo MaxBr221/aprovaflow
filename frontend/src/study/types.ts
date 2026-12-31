@@ -4,6 +4,12 @@ export type ReviewStatus = "CRITICAL" | "ATTENTION" | "MASTERED";
 export interface StudySession {
   id: string;
   topicId: string;
+  topicName?: string | null;
+  subjectId?: string | null;
+  subjectName?: string | null;
+  subjectColorHex?: string | null;
+  planId?: string | null;
+  planName?: string | null;
   studyType: StudyType;
   durationSeconds: number;
   questionsAttempted: number;
@@ -12,6 +18,22 @@ export interface StudySession {
   startedAt: string;
   finishedAt: string;
   createdAt: string;
+}
+
+export interface UpdateStudySessionPayload {
+  topicId?: string;
+  studyType?: StudyType;
+  durationSeconds?: number;
+  questionsAttempted?: number;
+  questionsCorrect?: number;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+export interface DeletedStudySessionResponse {
+  deletedSessionId: string;
+  currentStreakDays: number;
+  lastStudyDate: string | null;
 }
 
 export interface ReviewScheduleSummary {
@@ -111,6 +133,10 @@ export const STUDY_TYPE_OPTIONS: ReadonlyArray<{
   { value: "QUESTIONS", label: "Questões" },
   { value: "LAW", label: "Lei Seca" },
 ];
+
+export const STUDY_TYPE_LABELS = Object.fromEntries(
+  STUDY_TYPE_OPTIONS.map((option) => [option.value, option.label]),
+) as Record<StudyType, string>;
 
 export const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
   CRITICAL: "Crítico",

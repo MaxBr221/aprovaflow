@@ -17,14 +17,17 @@ public class AuthRegistrationService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AuthActionTokenService actionTokenService;
     private final Clock clock;
 
     public AuthRegistrationService(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
+            AuthActionTokenService actionTokenService,
             Clock clock) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.actionTokenService = actionTokenService;
         this.clock = clock;
     }
 
@@ -44,6 +47,7 @@ public class AuthRegistrationService {
 
         try {
             User saved = userRepository.saveAndFlush(user);
+            actionTokenService.issueAndSendVerificationEmail(saved);
             return RegisteredUserResponse.from(saved);
         } catch (DataIntegrityViolationException ex) {
             if (isDuplicateEmailViolation(ex)) {

@@ -17,14 +17,17 @@ public class AuthController {
     private final AuthRegistrationService registrationService;
     private final AuthLoginService loginService;
     private final GoogleAuthService googleAuthService;
+    private final AuthActionTokenService actionTokenService;
 
     public AuthController(
             AuthRegistrationService registrationService,
             AuthLoginService loginService,
-            GoogleAuthService googleAuthService) {
+            GoogleAuthService googleAuthService,
+            AuthActionTokenService actionTokenService) {
         this.registrationService = registrationService;
         this.loginService = loginService;
         this.googleAuthService = googleAuthService;
+        this.actionTokenService = actionTokenService;
     }
 
     @PostMapping("/register")
@@ -46,5 +49,46 @@ public class AuthController {
     @GetMapping("/me")
     public ResponseEntity<UserProfileResponse> me(@CurrentUserId UUID userId) {
         return ResponseEntity.ok(loginService.getProfile(userId));
+    }
+
+    @PostMapping("/verify-email")
+    public ResponseEntity<VerifyEmailResponse> verifyEmail(
+            @Valid @RequestBody VerifyEmailRequest request) {
+        actionTokenService.verifyEmail(request.token());
+        return ResponseEntity.ok(
+                new VerifyEmailResponse("E-mail verificado com sucesso.", true));
+    }
+
+    @PostMapping("/resend-verification")
+    public ResponseEntity<AuthActionMessageResponse> resendVerification(
+            org.springframework.security.core.Authentication authentication,
+            @Valid @RequestBody(required = false) ResendVerificationRequest request) {
+        var authenticatedUserId = CurrentUserIdArgumentResolver.resolveOptionalUserId(authentication);
+        if (authenticatedUserId.isPresent()) {
+            actionTokenService.resendVerificationByUserId(authenticatedUserId.get());
+        } else if (request != null && request.email() != null && !request.email().isBlank()) {
+            actionTokenService.resendVerificationByEmail(request.email());
+        } else {
+            throw new com.aprovaflow.common.exception.BusinessRuleException(
+                    "Informe o e-mail para reenviar a verificação.");
+        }
+        return ResponseEntity.ok(new AuthActionMessageResponse(
+                "Se este e-mail estiver pendente de confirmação, enviaremos um novo link."));
+    }
+
+    @PostMapping("/forgot-password")
+    public ResponseEntity<AuthActionMessageResponse> forgotPassword(
+            @Valid @RequestBody ForgotPasswordRequest request) {
+        actionTokenService.requestPasswordReset(request.email());
+        return ResponseEntity.ok(new AuthActionMessageResponse(
+                "Se este e-mail estiver cadastrado com login local, enviaremos as instruções para redefinir sua senha."));
+    }
+
+    @PostMapping("/reset-password")
+    public ResponseEntity<AuthActionMessageResponse> resetPassword(
+            @Valid @RequestBody ResetPasswordRequest request) {
+        actionTokenService.resetPassword(request.token(), request.newPassword());
+        return ResponseEntity.ok(new AuthActionMessageResponse(
+                "Senha redefinida com sucesso. Já é possível entrar com a nova senha."));
     }
 }

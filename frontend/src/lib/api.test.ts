@@ -14,6 +14,7 @@ function buildMockAdapter(
   handler: (config: InternalAxiosRequestConfig) => {
     status: number;
     data: unknown;
+    headers?: Record<string, string>;
   },
 ): AxiosAdapter {
   return async (config) => {
@@ -23,7 +24,7 @@ function buildMockAdapter(
         data: result.data,
         status: result.status,
         statusText: "Error",
-        headers: {},
+        headers: result.headers ?? {},
         config,
       };
       throw new AxiosError("Request failed", "ERR_BAD_REQUEST", config, null, response);
@@ -65,6 +66,30 @@ describe("api client interceptors & storage", () => {
     expect(seenHeaders["/api/v1/auth/login"]).toBeUndefined();
     expect(seenHeaders["/api/v1/auth/register"]).toBeUndefined();
     expect(seenHeaders["/api/v1/auth/google"]).toBeUndefined();
+  });
+
+  it("preserva FormData intacto e substitui Content-Type application/json por multipart/form-data", async () => {
+    setStoredAccessToken("jwt-upload-123");
+    let capturedContentType: unknown = null;
+    let capturedAuth: unknown = null;
+    let capturedData: unknown = null;
+
+    const client = createApiClient("http://localhost:8080");
+    client.defaults.adapter = buildMockAdapter((config) => {
+      const headers = AxiosHeaders.from(config.headers);
+      capturedContentType = headers.get("Content-Type");
+      capturedAuth = headers.get("Authorization");
+      capturedData = config.data;
+      return { status: 200, data: { ok: true } };
+    });
+
+    const formData = new FormData();
+    formData.append("file", new Blob(["%PDF-1.4"], { type: "application/pdf" }), "edital.pdf");
+    await client.post("/api/v1/plans/ai-extract", formData);
+
+    expect(capturedAuth).toBe("Bearer jwt-upload-123");
+    expect(capturedContentType).toBe("multipart/form-data");
+    expect(capturedData).toBeInstanceOf(FormData);
   });
 
   it("limpa o token e notifica listeners em 401 de rota privada, mas ignora 401 de /login e /google", async () => {
@@ -134,5 +159,50 @@ describe("api client interceptors & storage", () => {
       "Já existe um usuário cadastrado com este e-mail.",
     );
     expect(extractApiErrorMessage(new Error("boom"), "Erro padrão")).toBe("Erro padrão");
+  });
+
+  it("preserva a sessão em 429 e utiliza Retry-After como fallback amigável quando detail estiver ausente", async () => {
+    setStoredAccessToken("jwt-ativo-429");
+    const unauthorizedListener = vi.fn();
+    const unsubscribe = onUnauthorized(unauthorizedListener);
+
+    const client = createApiClient("http://localhost:8080");
+    client.defaults.adapter = buildMockAdapter(() => ({
+      status: 429,
+      headers: { "Retry-After": "45" },
+      data: "",
+    }));
+
+    let capturedError: unknown = null;
+    try {
+      await client.post("/api/v1/billing/checkout");
+    } catch (error) {
+      capturedError = error;
+    }
+
+    expect(capturedError).not.toBeNull();
+    expect(getStoredAccessToken()).toBe("jwt-ativo-429");
+    expect(unauthorizedListener).not.toHaveBeenCalled();
+    expect(extractApiErrorMessage(capturedError, "Erro padrão")).toBe(
+      "Muitas requisições seguidas. Aguarde 45s e tente novamente.",
+    );
+
+    const rfc429Error = new AxiosError("Too Many Requests", "ERR_BAD_REQUEST", undefined, null, {
+      status: 429,
+      statusText: "Too Many Requests",
+      headers: { "retry-after": "12" },
+      config: { headers: new AxiosHeaders() },
+      data: {
+        status: 429,
+        title: "Muitas requisições",
+        detail: "Limite de requisições atingido. Aguarde 12s e tente novamente.",
+      },
+    });
+    expect(extractApiErrorMessage(rfc429Error, "Erro padrão")).toBe(
+      "Limite de requisições atingido. Aguarde 12s e tente novamente.",
+    );
+
+    unsubscribe();
+    clearStoredAccessToken();
   });
 });

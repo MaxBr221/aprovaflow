@@ -1,5 +1,9 @@
+import { getAiQuota } from "@/ai/aiApi";
 import { apiClient } from "@/lib/api";
 import type {
+  ExtractedStudyPlanDraft,
+  ImportStudyPlanPayload,
+  ImportStudyPlanResponse,
   MergeStudyPlansPayload,
   MergeStudyPlansResponse,
   SaveStudyPlanPayload,
@@ -144,4 +148,37 @@ export async function toggleTopicComplete(subjectId: string, topicId: string): P
 
 export async function deleteTopic(subjectId: string, topicId: string): Promise<void> {
   await apiClient.delete(`/api/v1/subjects/${subjectId}/topics/${topicId}`);
+}
+
+export { getAiQuota };
+
+export async function extractStudyPlanWithAi(input: {
+  rawText?: string;
+  file?: File | null;
+}): Promise<ExtractedStudyPlanDraft> {
+  if (input.file) {
+    const formData = new FormData();
+    formData.append("file", input.file);
+    const response = await apiClient.post<ExtractedStudyPlanDraft>(
+      "/api/v1/plans/ai-extract",
+      formData,
+    );
+    return response.data;
+  }
+
+  const response = await apiClient.post<ExtractedStudyPlanDraft>(
+    "/api/v1/plans/ai-extract",
+    { rawText: input.rawText ?? "" },
+  );
+  return response.data;
+}
+
+export async function importStudyPlanDraft(
+  payload: ImportStudyPlanPayload,
+): Promise<ImportStudyPlanResponse> {
+  const response = await apiClient.post<ImportStudyPlanResponse>(
+    "/api/v1/plans/import",
+    payload,
+  );
+  return response.data;
 }

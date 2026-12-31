@@ -18,6 +18,48 @@ public interface StudySessionRepository extends JpaRepository<StudySession, UUID
     List<StudySession> findAllByUserIdAndFinishedAtGreaterThanEqualOrderByFinishedAtDescIdDesc(
             UUID userId, Instant fromInclusive);
 
+    List<StudySession> findAllByTopicIdAndUserIdOrderByFinishedAtAscCreatedAtAscIdAsc(
+            UUID topicId, UUID userId);
+
+    String SESSION_HISTORY_SELECT_AND_JOIN = """
+            SELECT new com.aprovaflow.study.StudySessionResponse(
+                ss.id,
+                ss.topicId,
+                t.name,
+                s.id,
+                s.name,
+                s.colorHex,
+                p.id,
+                p.name,
+                ss.studyType,
+                ss.durationSeconds,
+                ss.questionsAttempted,
+                ss.questionsCorrect,
+                ss.startedAt,
+                ss.finishedAt,
+                ss.createdAt
+            )
+            FROM StudySession ss
+            JOIN Topic t ON t.id = ss.topicId AND t.userId = ss.userId
+            JOIN Subject s ON s.id = t.subjectId AND s.userId = ss.userId
+            JOIN StudyPlan p ON p.id = s.planId AND p.userId = ss.userId
+            """;
+
+    @Query(SESSION_HISTORY_SELECT_AND_JOIN + """
+            WHERE ss.id = :sessionId
+              AND ss.userId = :userId
+            """)
+    Optional<StudySessionResponse> findSessionHistoryRowByIdAndUserId(
+            @Param("sessionId") UUID sessionId, @Param("userId") UUID userId);
+
+    @Query(SESSION_HISTORY_SELECT_AND_JOIN + """
+            WHERE ss.userId = :userId
+              AND ss.finishedAt >= :fromInclusive
+            ORDER BY ss.finishedAt DESC, ss.id DESC
+            """)
+    List<StudySessionResponse> findSessionHistoryRowsByUserIdFrom(
+            @Param("userId") UUID userId, @Param("fromInclusive") Instant fromInclusive);
+
     @Query("""
             SELECT t.subjectId
             FROM StudySession ss

@@ -99,10 +99,24 @@ const SAMPLE_ITEMS: MockReviewItem[] = [
   },
 ];
 
-function createReviewsBackendMock(items: MockReviewItem[]) {
+function createReviewsBackendMock(
+  items: MockReviewItem[],
+  aiConfig?: {
+    planType?: "FREE" | "PRO";
+    emailVerified?: boolean;
+    aiConfigured?: boolean;
+    analysisRemaining?: number;
+  },
+) {
   const reviewRequests: Array<{ url: string; params: unknown }> = [];
   const manualReviewPosts: Array<Record<string, unknown>> = [];
+  const criticalSummaryPosts: string[] = [];
   const liveItems = [...items];
+  const planType = aiConfig?.planType ?? "FREE";
+  const emailVerified = aiConfig?.emailVerified ?? true;
+  const aiConfigured = aiConfig?.aiConfigured ?? true;
+  const analysisLimit = planType === "PRO" ? 60 : 3;
+  let analysisRemaining = aiConfig?.analysisRemaining ?? analysisLimit;
 
   const adapter: AxiosAdapter = async (config: InternalAxiosRequestConfig) => {
     const method = (config.method ?? "get").toUpperCase();
@@ -128,7 +142,60 @@ function createReviewsBackendMock(items: MockReviewItem[]) {
     };
 
     if (method === "GET" && url === "/api/v1/auth/me") {
-      return reply(200, SAMPLE_USER);
+      return reply(200, { ...SAMPLE_USER, planType, emailVerified });
+    }
+
+    if (method === "GET" && url === "/api/v1/ai/quota") {
+      return reply(200, {
+        planType,
+        emailVerified,
+        aiConfigured,
+        usageMonth: "2026-12",
+        resetsAt: "2027-01-01T00:00:00Z",
+        modelTier: planType === "PRO" ? "STANDARD" : "ECONOMIC",
+        modelName: planType === "PRO" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite",
+        editalExtraction: {
+          used: 0,
+          limit: planType === "PRO" ? 20 : 1,
+          remaining: planType === "PRO" ? 20 : 1,
+        },
+        analysis: {
+          used: Math.max(0, analysisLimit - analysisRemaining),
+          limit: analysisLimit,
+          remaining: analysisRemaining,
+        },
+      });
+    }
+
+    if (method === "POST" && url === "/api/v1/billing/checkout") {
+      return reply(201, {
+        sessionId: "cs_test_revisoes",
+        checkoutUrl: "https://checkout.stripe.com/c/pay/cs_test_revisoes",
+      });
+    }
+
+    const criticalSummaryMatch = url.match(/^\/api\/v1\/ai\/critical-topics\/([^/]+)\/summary$/);
+    if (method === "POST" && criticalSummaryMatch) {
+      const topicId = criticalSummaryMatch[1];
+      criticalSummaryPosts.push(topicId);
+      analysisRemaining = Math.max(0, analysisRemaining - 1);
+      return reply(200, {
+        usageLogId: "log-crit-1",
+        modelTier: planType === "PRO" ? "STANDARD" : "ECONOMIC",
+        modelName: planType === "PRO" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite",
+        topicId,
+        topicName: "Teoria do Crime",
+        subjectName: "Direito Penal",
+        accuracyRate: 45,
+        totalQuestionsAttempted: 20,
+        diagnosis: "Lacuna entre excludentes de ilicitude e culpabilidade.",
+        reviewChecklist: [
+          "Rever Art. 23 a 25 do CP com exemplos práticos.",
+          "Diferenciar erro de tipo do erro de proibição.",
+        ],
+        memoryTraps: ["Coação física irresistível exclui conduta, não culpabilidade."],
+        practiceFocus: "Fazer bateria comentada de 15 questões.",
+      });
     }
 
     if (method === "GET" && url.startsWith("/api/v1/reviews")) {
@@ -256,7 +323,7 @@ function createReviewsBackendMock(items: MockReviewItem[]) {
   };
 
   apiClient.defaults.adapter = adapter;
-  return { reviewRequests, manualReviewPosts };
+  return { reviewRequests, manualReviewPosts, criticalSummaryPosts };
 }
 
 function renderReviewsRoute() {
@@ -397,5 +464,55 @@ describe("Tela Revisões Inteligentes (SES-06)", () => {
 
     expect(await screen.findByText(/revisão agendada com sucesso/i)).toBeInTheDocument();
     expect(await screen.findByText("Inquérito Policial")).toBeInTheDocument();
+  }, 15000);
+
+  it("gera checklist rápido de IA somente para tópicos Críticos e mantém resultado em cache na aba", async () => {
+    const backend = createReviewsBackendMock(SAMPLE_ITEMS, {
+      planType: "FREE",
+      emailVerified: true,
+      analysisRemaining: 3,
+    });
+    renderReviewsRoute();
+
+    expect(await screen.findByText("Teoria do Crime")).toBeInTheDocument();
+    expect(screen.getByText(/3 restantes neste mês \(3\/3\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /gerar checklist rápido/i }));
+
+    expect(
+      await screen.findByText(/lacuna entre excludentes de ilicitude e culpabilidade/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/rever art\. 23 a 25 do cp/i)).toBeInTheDocument();
+    expect(screen.getByText(/coação física irresistível exclui conduta/i)).toBeInTheDocument();
+    expect(screen.getByText(/2 restantes neste mês \(2\/3\)/i)).toBeInTheDocument();
+    expect(backend.criticalSummaryPosts).toEqual(["top-crit"]);
+
+    // Na aba Atenção não deve oferecer checklist de tópico crítico
+    const tablist = screen.getByRole("tablist", { name: /semáforo de revisões/i });
+    fireEvent.click(within(tablist).getByRole("tab", { name: /atenção/i }));
+    expect(await screen.findByText("Atos Administrativos")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /gerar checklist rápido/i })).not.toBeInTheDocument();
+
+    // Ao voltar para Crítico, o checklist gerado continua visível e protegido contra reenvio repetido
+    fireEvent.click(within(tablist).getByRole("tab", { name: /crítico/i }));
+    expect(
+      await screen.findByText(/lacuna entre excludentes de ilicitude e culpabilidade/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /checklist gerado/i })).toBeDisabled();
+    expect(backend.criticalSummaryPosts).toHaveLength(1);
+  }, 15000);
+
+  it("bloqueia checklist crítico e exibe aviso Pro quando cota mensal de análises do Free zera", async () => {
+    createReviewsBackendMock(SAMPLE_ITEMS, {
+      planType: "FREE",
+      emailVerified: true,
+      analysisRemaining: 0,
+    });
+    renderReviewsRoute();
+
+    expect(await screen.findByText("Teoria do Crime")).toBeInTheDocument();
+    expect(screen.getByText(/cota mensal de análises por ia esgotada/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /assinar pro/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /gerar checklist rápido/i })).toBeDisabled();
   }, 15000);
 });

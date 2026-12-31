@@ -56,6 +56,17 @@ public class PlanLimitsPolicy {
         return Optional.of(cutoff);
     }
 
+    public void requireSessionMutationAllowed(UUID userId, Instant sessionFinishedAt) {
+        resolveSessionHistoryCutoff(userId).ifPresent(cutoff -> {
+            if (sessionFinishedAt.isBefore(cutoff)) {
+                throw new BusinessRuleException(
+                        "No plano Free, edição e exclusão de sessões ficam disponíveis apenas para os últimos "
+                                + FREE_SESSION_HISTORY_DAYS
+                                + " dias. Faça upgrade para o plano Pro para gerenciar todo o histórico.");
+            }
+        });
+    }
+
     public void requireAnalyticsRangeAllowed(UUID userId, int rangeDays, String rangeLabel) {
         if (resolvePlanType(userId) == PlanType.FREE && rangeDays > FREE_SESSION_HISTORY_DAYS) {
             throw new BusinessRuleException(

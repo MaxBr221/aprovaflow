@@ -14,6 +14,8 @@ public interface ReviewScheduleRepository extends JpaRepository<ReviewSchedule, 
 
     Optional<ReviewSchedule> findByTopicIdAndUserId(UUID topicId, UUID userId);
 
+    void deleteByTopicIdAndUserId(UUID topicId, UUID userId);
+
     List<ReviewSchedule> findAllByUserIdOrderByNextReviewDateAscIdAsc(UUID userId);
 
     long countByUserIdAndNextReviewDateLessThanEqual(UUID userId, LocalDate todayUtc);
@@ -59,4 +61,13 @@ public interface ReviewScheduleRepository extends JpaRepository<ReviewSchedule, 
             ORDER BY r.nextReviewDate ASC, r.id ASC
             """)
     List<ReviewTopicRow> findReviewRowsByUserId(@Param("userId") UUID userId);
+
+    default Optional<ReviewTopicRow> findReviewRowByUserIdAndTopicId(UUID userId, UUID topicId) {
+        if (topicId == null) {
+            return Optional.empty();
+        }
+        return findReviewRowsByUserId(userId).stream()
+                .filter(row -> topicId.equals(row.topicId()))
+                .findFirst();
+    }
 }

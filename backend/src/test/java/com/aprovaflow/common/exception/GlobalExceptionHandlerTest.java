@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 @Tag("unit")
 @WebMvcTest(controllers = GlobalExceptionHandlerTest.ExceptionProbeController.class)
@@ -89,6 +90,28 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.status").value(401))
                 .andExpect(jsonPath("$.title").value("Não autorizado"))
                 .andExpect(jsonPath("$.detail").value("Credenciais inválidas."))
+                .andExpect(jsonPath("$.timestamp").value(FIXED_TIMESTAMP));
+    }
+
+    @Test
+    void returns503ProblemDetailForServiceUnavailable() throws Exception {
+        mockMvc.perform(get("/test-errors/service-unavailable"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.title").value("Serviço indisponível"))
+                .andExpect(jsonPath("$.detail").value("Recursos de IA indisponíveis no momento."))
+                .andExpect(jsonPath("$.timestamp").value(FIXED_TIMESTAMP));
+    }
+
+    @Test
+    void returns413ProblemDetailForMaxUploadSizeExceeded() throws Exception {
+        mockMvc.perform(get("/test-errors/upload-too-large"))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(413))
+                .andExpect(jsonPath("$.title").value("Arquivo muito grande"))
+                .andExpect(jsonPath("$.detail").value("O arquivo enviado excede o tamanho máximo permitido."))
                 .andExpect(jsonPath("$.timestamp").value(FIXED_TIMESTAMP));
     }
 
@@ -175,6 +198,16 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/unauthorized")
         void unauthorized() {
             throw new UnauthorizedException("Credenciais inválidas.");
+        }
+
+        @GetMapping("/service-unavailable")
+        void serviceUnavailable() {
+            throw new ServiceUnavailableException("Recursos de IA indisponíveis no momento.");
+        }
+
+        @GetMapping("/upload-too-large")
+        void uploadTooLarge() {
+            throw new MaxUploadSizeExceededException(10L * 1024 * 1024);
         }
 
         @PostMapping("/validation")

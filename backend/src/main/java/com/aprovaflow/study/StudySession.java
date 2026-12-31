@@ -23,29 +23,29 @@ public class StudySession {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "topic_id", nullable = false, updatable = false)
+    @Column(name = "topic_id", nullable = false)
     private UUID topicId;
 
     @Column(name = "user_id", nullable = false, updatable = false)
     private UUID userId;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "study_type", nullable = false, updatable = false, length = 20)
+    @Column(name = "study_type", nullable = false, length = 20)
     private StudyType studyType;
 
-    @Column(name = "duration_seconds", nullable = false, updatable = false)
+    @Column(name = "duration_seconds", nullable = false)
     private int durationSeconds;
 
-    @Column(name = "questions_attempted", nullable = false, updatable = false)
+    @Column(name = "questions_attempted", nullable = false)
     private int questionsAttempted;
 
-    @Column(name = "questions_correct", nullable = false, updatable = false)
+    @Column(name = "questions_correct", nullable = false)
     private int questionsCorrect;
 
-    @Column(name = "started_at", nullable = false, updatable = false)
+    @Column(name = "started_at", nullable = false)
     private Instant startedAt;
 
-    @Column(name = "finished_at", nullable = false, updatable = false)
+    @Column(name = "finished_at", nullable = false)
     private Instant finishedAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
@@ -88,7 +88,97 @@ public class StudySession {
             Instant startedAt,
             Instant finishedAt,
             Instant createdAt) {
-        if (topicId == null || userId == null) {
+        if (userId == null) {
+            throw new BusinessRuleException("O tópico e o estudante da sessão são obrigatórios.");
+        }
+        if (createdAt == null) {
+            throw new BusinessRuleException("Os timestamps da sessão de estudo são obrigatórios.");
+        }
+        validateState(
+                topicId,
+                studyType,
+                durationSeconds,
+                questionsAttempted,
+                questionsCorrect,
+                startedAt,
+                finishedAt);
+
+        return new StudySession(
+                UUID.randomUUID(),
+                topicId,
+                userId,
+                studyType,
+                durationSeconds,
+                questionsAttempted,
+                questionsCorrect,
+                startedAt,
+                finishedAt,
+                createdAt);
+    }
+
+    public void applyUpdate(
+            UUID topicId,
+            StudyType studyType,
+            Integer durationSeconds,
+            Integer questionsAttempted,
+            Integer questionsCorrect,
+            Instant startedAt,
+            Instant finishedAt) {
+        UUID resolvedTopicId = topicId != null ? topicId : this.topicId;
+        StudyType resolvedStudyType = studyType != null ? studyType : this.studyType;
+        int resolvedDuration = durationSeconds != null ? durationSeconds : this.durationSeconds;
+        int resolvedAttempted = questionsAttempted != null ? questionsAttempted : this.questionsAttempted;
+        int resolvedCorrect = questionsCorrect != null ? questionsCorrect : this.questionsCorrect;
+        Instant resolvedFinishedAt = finishedAt != null ? finishedAt : this.finishedAt;
+        Instant resolvedStartedAt;
+        if (startedAt != null) {
+            resolvedStartedAt = startedAt;
+        } else if (finishedAt != null || durationSeconds != null) {
+            resolvedStartedAt = resolvedFinishedAt.minusSeconds(resolvedDuration);
+        } else {
+            resolvedStartedAt = this.startedAt;
+        }
+
+        validateState(
+                resolvedTopicId,
+                resolvedStudyType,
+                resolvedDuration,
+                resolvedAttempted,
+                resolvedCorrect,
+                resolvedStartedAt,
+                resolvedFinishedAt);
+
+        this.topicId = resolvedTopicId;
+        this.studyType = resolvedStudyType;
+        this.durationSeconds = resolvedDuration;
+        this.questionsAttempted = resolvedAttempted;
+        this.questionsCorrect = resolvedCorrect;
+        this.startedAt = resolvedStartedAt;
+        this.finishedAt = resolvedFinishedAt;
+    }
+
+    public BigDecimal accuracyRate() {
+        return calculateAccuracyRate(questionsAttempted, questionsCorrect);
+    }
+
+    public static BigDecimal calculateAccuracyRate(int questionsAttempted, int questionsCorrect) {
+        if (questionsAttempted <= 0) {
+            return null;
+        }
+        return BigDecimal.valueOf(questionsCorrect)
+                .multiply(ONE_HUNDRED)
+                .divide(BigDecimal.valueOf(questionsAttempted), 2, RoundingMode.HALF_UP);
+    }
+
+    private static void validateState(
+            UUID topicId,
+            StudyType studyType,
+            int durationSeconds,
+            int questionsAttempted,
+            int questionsCorrect,
+            Instant startedAt,
+            Instant finishedAt) {
+        if (topicId == null) {
             throw new BusinessRuleException("O tópico e o estudante da sessão são obrigatórios.");
         }
         if (studyType == null) {
@@ -104,34 +194,13 @@ public class StudySession {
             throw new BusinessRuleException(
                     "A quantidade de acertos deve estar entre 0 e o total de questões resolvidas.");
         }
-        if (startedAt == null || finishedAt == null || createdAt == null) {
+        if (startedAt == null || finishedAt == null) {
             throw new BusinessRuleException("Os timestamps da sessão de estudo são obrigatórios.");
         }
         if (finishedAt.isBefore(startedAt)) {
             throw new BusinessRuleException(
                     "O término da sessão não pode ser anterior ao horário de início.");
         }
-
-        return new StudySession(
-                UUID.randomUUID(),
-                topicId,
-                userId,
-                studyType,
-                durationSeconds,
-                questionsAttempted,
-                questionsCorrect,
-                startedAt,
-                finishedAt,
-                createdAt);
-    }
-
-    public BigDecimal accuracyRate() {
-        if (questionsAttempted == 0) {
-            return null;
-        }
-        return BigDecimal.valueOf(questionsCorrect)
-                .multiply(ONE_HUNDRED)
-                .divide(BigDecimal.valueOf(questionsAttempted), 2, RoundingMode.HALF_UP);
     }
 
     public UUID getId() {
