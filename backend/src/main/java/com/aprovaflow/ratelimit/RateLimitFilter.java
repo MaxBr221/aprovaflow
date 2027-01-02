@@ -76,12 +76,22 @@ public class RateLimitFilter extends OncePerRequestFilter {
                         properties.authSensitiveWrite(),
                         KeyStrategy.AUTHENTICATED_USER_OR_IP),
                 new RateLimitPolicy(
+                        path.matcher(HttpMethod.POST, "/api/v1/support/tickets"),
+                        "support-ticket",
+                        properties.authSensitiveWrite(),
+                        KeyStrategy.AUTHENTICATED_USER_OR_IP),
+                new RateLimitPolicy(
                         path.matcher(HttpMethod.POST, "/api/v1/billing/webhooks/stripe"),
                         "billing-webhook",
                         properties.billingWebhook(),
                         KeyStrategy.IP),
                 new RateLimitPolicy(
                         path.matcher(HttpMethod.POST, "/api/v1/billing/checkout"),
+                        "billing-checkout",
+                        properties.billingCheckout(),
+                        KeyStrategy.AUTHENTICATED_USER_OR_IP),
+                new RateLimitPolicy(
+                        path.matcher(HttpMethod.POST, "/api/v1/billing/portal"),
                         "billing-checkout",
                         properties.billingCheckout(),
                         KeyStrategy.AUTHENTICATED_USER_OR_IP),

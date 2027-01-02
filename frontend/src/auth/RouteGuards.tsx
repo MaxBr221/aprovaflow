@@ -2,7 +2,7 @@ import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 import { sanitizeReturnTo } from "./safeRedirect";
 
-function SessionLoadingScreen() {
+export function SessionLoadingScreen() {
   return (
     <div
       role="status"

@@ -1,5 +1,9 @@
 import "./popup.css";
-import { sendFlashcardToAprovaFlow, sendScoreboardToAprovaFlow } from "./bridge";
+import {
+  normalizeAppBaseUrl,
+  sendFlashcardToAprovaFlow,
+  sendScoreboardToAprovaFlow,
+} from "./bridge";
 import {
   EXTRACT_QUESTION_MESSAGE,
   EXTRACT_SCOREBOARD_MESSAGE,
@@ -29,6 +33,21 @@ const chromeDeps: PopupRuntimeDeps = {
   },
   async setStoredAppBaseUrl(url: string) {
     await chrome.storage.local.set({ [STORAGE_KEY_APP_URL]: url });
+  },
+  async ensureAppOriginPermission(appBaseUrl: string) {
+    const origin = normalizeAppBaseUrl(appBaseUrl);
+    if (!origin || !origin.startsWith("https://") || !chrome.permissions) {
+      return;
+    }
+    const pattern = `${origin}/*`;
+    try {
+      const granted = await chrome.permissions.contains({ origins: [pattern] });
+      if (!granted) {
+        await chrome.permissions.request({ origins: [pattern] });
+      }
+    } catch {
+      // Fallback em tabs.create/tabs.update continua funcionando mesmo sem permissão opcional.
+    }
   },
   async getActiveTab() {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });

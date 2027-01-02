@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router-dom";
-import { GuestRoute, ProtectedRoute } from "@/auth/RouteGuards";
+import { useAuth } from "@/auth/AuthContext";
+import { GuestRoute, ProtectedRoute, SessionLoadingScreen } from "@/auth/RouteGuards";
 import { AppShell } from "@/components/layout/AppShell";
 import { LoginPage, RegisterPage } from "@/pages/AuthPages";
 import {
@@ -8,14 +9,47 @@ import {
   VerifyEmailPage,
 } from "@/pages/AccountRecoveryPages";
 import { FocusTimerPage } from "@/pages/FocusTimerPage";
+import { LandingPage } from "@/pages/LandingPage";
+import { PrivacyPolicyPage, TermsOfUsePage } from "@/pages/LegalPages";
 import { PlansPage } from "@/pages/PlansPage";
 import { SmartReviewsPage } from "@/pages/SmartReviewsPage";
 import { StudyPlansPage } from "@/pages/StudyPlansPage";
+import { SupportHelpContent, SupportHelpPublicPage } from "@/pages/SupportHelpPage";
 import { TodayPage } from "@/pages/TodayPage";
 import { AnalyticsPage } from "@/pages/AnalyticsPage";
 import { ToastProvider } from "@/components/ui/ToastContext";
 import { FocusTimerProvider } from "@/study/FocusTimerContext";
 import { ThemeProvider } from "@/theme/ThemeContext";
+
+function HomeOrLandingRoute() {
+  const { status } = useAuth();
+  if (status === "loading") {
+    return <SessionLoadingScreen />;
+  }
+  if (status === "authenticated") {
+    return (
+      <AppShell>
+        <TodayPage />
+      </AppShell>
+    );
+  }
+  return <LandingPage />;
+}
+
+function SupportHelpRoute() {
+  const { status } = useAuth();
+  if (status === "loading") {
+    return <SessionLoadingScreen />;
+  }
+  if (status === "authenticated") {
+    return (
+      <AppShell>
+        <SupportHelpContent />
+      </AppShell>
+    );
+  }
+  return <SupportHelpPublicPage />;
+}
 
 export default function App() {
   return (
@@ -23,7 +57,12 @@ export default function App() {
       <ToastProvider>
         <FocusTimerProvider>
           <Routes>
+            <Route path="/" element={<HomeOrLandingRoute />} />
             <Route path="/verify-email" element={<VerifyEmailPage />} />
+            <Route path="/termos" element={<TermsOfUsePage />} />
+            <Route path="/privacidade" element={<PrivacyPolicyPage />} />
+            <Route path="/ajuda" element={<SupportHelpRoute />} />
+
             <Route element={<GuestRoute />}>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
@@ -33,7 +72,6 @@ export default function App() {
 
             <Route element={<ProtectedRoute />}>
               <Route element={<AppShell />}>
-                <Route path="/" element={<TodayPage />} />
                 <Route path="/editais" element={<StudyPlansPage />} />
                 <Route path="/foco" element={<FocusTimerPage />} />
                 <Route path="/revisoes" element={<SmartReviewsPage />} />

@@ -26,10 +26,21 @@ public class BillingController {
     @PostMapping("/checkout")
     @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH_SCHEME)
     public ResponseEntity<CheckoutSessionResponse> startCheckout(
+            @CurrentUserId UUID currentUserId,
+            @RequestBody(required = false) StartCheckoutRequest request) {
+        BillingCycle cycle = request != null ? request.billingCycle() : null;
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(billingService.startProCheckout(currentUserId, cycle));
+    }
+
+    @PostMapping("/portal")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH_SCHEME)
+    public ResponseEntity<CustomerPortalSessionResponse> createPortalSession(
             @CurrentUserId UUID currentUserId) {
         return ResponseEntity
                 .status(HttpStatus.CREATED)
-                .body(billingService.startProCheckout(currentUserId));
+                .body(billingService.createCustomerPortalSession(currentUserId));
     }
 
     @GetMapping("/subscription")

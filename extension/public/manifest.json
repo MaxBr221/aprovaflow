@@ -19,9 +19,11 @@
   "host_permissions": [
     "https://www.tecconcursos.com.br/*",
     "https://www.qconcursos.com/*",
+    "https://*.onrender.com/*",
     "http://localhost/*",
     "http://127.0.0.1/*"
   ],
+  "optional_host_permissions": ["https://*/*"],
   "content_scripts": [
     {
       "matches": [

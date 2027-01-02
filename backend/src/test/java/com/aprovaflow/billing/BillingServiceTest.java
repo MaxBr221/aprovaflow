@@ -52,10 +52,16 @@ class BillingServiceTest {
         User freeUser = User.createLocal("Ana", "ana@example.com", BCRYPT_HASH, NOW.minusSeconds(60));
         when(userRepository.findById(freeUser.getId())).thenReturn(Optional.of(freeUser));
         when(subscriptionRepository.findByUserId(freeUser.getId())).thenReturn(Optional.empty());
-        when(stripeGatewayClient.createProCheckoutSession(freeUser.getId(), "ana@example.com", null))
+        when(stripeGatewayClient.createProCheckoutSession(
+                freeUser.getId(), "ana@example.com", null, BillingCycle.ANNUAL))
                 .thenReturn(new CheckoutSessionResponse(
                         "cs_test_123",
                         "https://checkout.stripe.com/c/pay/cs_test_123"));
+        when(stripeGatewayClient.createProCheckoutSession(
+                freeUser.getId(), "ana@example.com", null, BillingCycle.MONTHLY))
+                .thenReturn(new CheckoutSessionResponse(
+                        "cs_test_monthly",
+                        "https://checkout.stripe.com/c/pay/cs_test_monthly"));
         when(subscriptionRepository.saveAndFlush(any(Subscription.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
@@ -65,10 +71,50 @@ class BillingServiceTest {
         assertThat(checkout.checkoutUrl()).isEqualTo("https://checkout.stripe.com/c/pay/cs_test_123");
         verify(subscriptionRepository).saveAndFlush(any(Subscription.class));
 
+        CheckoutSessionResponse monthlyCheckout =
+                service.startProCheckout(freeUser.getId(), BillingCycle.MONTHLY);
+        assertThat(monthlyCheckout.sessionId()).isEqualTo("cs_test_monthly");
+
         // Usuário já PRO não inicia novo checkout duplicado
         freeUser.updatePlanType(PlanType.PRO, NOW);
         assertThatThrownBy(() -> service.startProCheckout(freeUser.getId()))
                 .isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    void createsCustomerPortalSessionForLinkedStripeCustomerAndRejectsMissingCustomer() {
+        User user = User.createLocal("Ana", "ana@example.com", BCRYPT_HASH, NOW.minusSeconds(120));
+        user.updatePlanType(PlanType.PRO, NOW.minusSeconds(60));
+        Subscription activeSub = Subscription.activeFromWebhook(
+                user.getId(),
+                BillingGateway.STRIPE,
+                "cus_portal_123",
+                "sub_portal_123",
+                "cs_123",
+                NOW.plusSeconds(86400),
+                NOW.minusSeconds(60));
+
+        when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+        when(subscriptionRepository.findByUserId(user.getId())).thenReturn(Optional.of(activeSub));
+        when(stripeGatewayClient.createBillingPortalSession("cus_portal_123"))
+                .thenReturn(new CustomerPortalSessionResponse(
+                        "bps_123",
+                        "https://billing.stripe.com/p/session/bps_123"));
+
+        CustomerPortalSessionResponse portal = service.createCustomerPortalSession(user.getId());
+
+        assertThat(portal.sessionId()).isEqualTo("bps_123");
+        assertThat(portal.portalUrl()).isEqualTo("https://billing.stripe.com/p/session/bps_123");
+
+        UUID manualUserId = UUID.randomUUID();
+        User manualPro = User.createLocal("Manual", "manual@example.com", BCRYPT_HASH, NOW.minusSeconds(120));
+        manualPro.updatePlanType(PlanType.PRO, NOW.minusSeconds(60));
+        when(userRepository.findById(manualUserId)).thenReturn(Optional.of(manualPro));
+        when(subscriptionRepository.findByUserId(manualUserId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.createCustomerPortalSession(manualUserId))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("Stripe");
     }
 
     @Test

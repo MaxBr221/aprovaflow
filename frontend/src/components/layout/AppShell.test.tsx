@@ -207,4 +207,25 @@ describe("Layout responsivo AppShell (DAS-05)", () => {
       expect(screen.getByText("Tela Foco Ativa")).toBeInTheDocument();
     });
   });
+
+  it("exibe botão de Ajuda e Suporte na sidebar que navega para /ajuda sem alterar os 5 links principais", async () => {
+    mockDesktopMatchMedia(true);
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route path="/" element={<div>Conteúdo Hoje</div>} />
+            <Route path="/ajuda" element={<div>Central de Ajuda</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getAllByRole("link")).toHaveLength(5);
+    const helpBtn = screen.getByRole("button", { name: /ajuda e suporte/i });
+    fireEvent.click(helpBtn);
+
+    expect(await screen.findByText("Central de Ajuda")).toBeInTheDocument();
+  });
 });

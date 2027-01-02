@@ -25,9 +25,12 @@ class StripeWebhookVerifierTest {
             "sk_test_123",
             WEBHOOK_SECRET,
             "price_pro_123",
+            "",
+            "",
             "https://api.stripe.com",
-            "http://localhost:5173/editais?checkout=success",
-            "http://localhost:5173/editais?checkout=cancel",
+            "http://localhost:5173/planos?checkout=success",
+            "http://localhost:5173/planos?checkout=cancel",
+            "http://localhost:5173/planos",
             300L);
     private final StripeWebhookVerifier verifier = new StripeWebhookVerifier(properties, clock);
 
@@ -67,7 +70,7 @@ class StripeWebhookVerifierTest {
 
         // Webhook secret ausente no ambiente -> fail-closed
         StripeProperties unconfigured = new StripeProperties(
-                "", "", "", "https://api.stripe.com", "http://localhost:5173", "http://localhost:5173", 300L);
+                "", "", "", "", "", "https://api.stripe.com", "http://localhost:5173", "http://localhost:5173", "http://localhost:5173/planos", 300L);
         StripeWebhookVerifier failClosedVerifier = new StripeWebhookVerifier(unconfigured, clock);
         assertThatThrownBy(() -> failClosedVerifier.verify("t=" + validTimestamp + ",v1=" + validSig, payload))
                 .isInstanceOf(UnauthorizedException.class);

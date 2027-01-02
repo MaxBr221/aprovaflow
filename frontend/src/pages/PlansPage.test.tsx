@@ -81,9 +81,21 @@ function installPlansMock(planType: "FREE" | "PRO" = "FREE") {
     }
 
     if (method === "POST" && url === "/api/v1/billing/checkout") {
+      const payload =
+        typeof config.data === "string"
+          ? (JSON.parse(config.data) as { billingCycle?: string })
+          : ((config.data as { billingCycle?: string } | undefined) ?? {});
+      const suffix = payload.billingCycle === "monthly" ? "monthly" : "annual";
       return reply(201, {
-        sessionId: "cs_test_planos",
-        checkoutUrl: "https://checkout.stripe.com/c/pay/cs_test_planos",
+        sessionId: `cs_test_${suffix}`,
+        checkoutUrl: `https://checkout.stripe.com/c/pay/cs_test_${suffix}`,
+      });
+    }
+
+    if (method === "POST" && url === "/api/v1/billing/portal") {
+      return reply(201, {
+        sessionId: "bps_test_planos",
+        portalUrl: "https://billing.stripe.com/p/session/bps_test_planos",
       });
     }
 
@@ -131,6 +143,8 @@ describe("Vitrine de Planos (/planos)", () => {
     expect(proCard).toHaveTextContent(/17,90/);
     expect(proCard).toHaveTextContent(/214,80/);
 
+    expect(proCard).toHaveTextContent(/mini-simulado inédito/i);
+
     const cycleGroup = screen.getByRole("group", { name: /ciclo de cobrança/i });
     fireEvent.click(within(cycleGroup).getByRole("button", { name: /^mensal$/i }));
 
@@ -140,14 +154,26 @@ describe("Vitrine de Planos (/planos)", () => {
 
     await waitFor(() => {
       expect(redirectSpy).toHaveBeenCalledWith(
-        "https://checkout.stripe.com/c/pay/cs_test_planos",
+        "https://checkout.stripe.com/c/pay/cs_test_monthly",
       );
     });
     expect(calls).toContain("POST /api/v1/billing/checkout");
+
+    fireEvent.click(within(cycleGroup).getByRole("button", { name: /anual/i }));
+    fireEvent.click(within(proCard).getByRole("button", { name: /assinar pro agora/i }));
+
+    await waitFor(() => {
+      expect(redirectSpy).toHaveBeenCalledWith(
+        "https://checkout.stripe.com/c/pay/cs_test_annual",
+      );
+    });
   });
 
-  it("exibe estado ativo para usuário PRO e navega para /planos pelo botão do menu lateral", async () => {
-    installPlansMock("PRO");
+  it("exibe estado ativo para usuário PRO, navega para /planos e abre Portal do Cliente Stripe", async () => {
+    const calls = installPlansMock("PRO");
+    const redirectSpy = vi
+      .spyOn(billingApi, "redirectToCheckoutUrl")
+      .mockImplementation(() => {});
 
     Object.defineProperty(window, "matchMedia", {
       writable: true,
@@ -175,5 +201,17 @@ describe("Vitrine de Planos (/planos)", () => {
     expect(
       within(proCard).queryByRole("button", { name: /assinar pro agora/i }),
     ).not.toBeInTheDocument();
+
+    const portalButton = within(proCard).getByRole("button", {
+      name: /gerenciar ou cancelar assinatura/i,
+    });
+    fireEvent.click(portalButton);
+
+    await waitFor(() => {
+      expect(redirectSpy).toHaveBeenCalledWith(
+        "https://billing.stripe.com/p/session/bps_test_planos",
+      );
+    });
+    expect(calls).toContain("POST /api/v1/billing/portal");
   });
 });

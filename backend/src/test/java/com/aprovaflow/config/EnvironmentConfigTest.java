@@ -65,6 +65,38 @@ class EnvironmentConfigTest {
     }
 
     @Test
+    void applicationProdYmlExistsAndEnablesSafeProxyAndClosedOpenApiDefaults() {
+        assertThat(new ClassPathResource("application-prod.yml").exists()).isTrue();
+
+        Map<String, Object> props = Map.of(
+                "APROVAFLOW_DOTENV_IMPORT", "optional:classpath:non-existent.properties",
+                "DB_URL", "jdbc:postgresql://postgres:5432/aprovaflow",
+                "DB_USERNAME", "aprovaflow",
+                "DB_PASSWORD", "test-only",
+                "spring.autoconfigure.exclude",
+                "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration,"
+                        + "org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration");
+
+        try (ConfigurableApplicationContext context = new SpringApplicationBuilder(ConfigStub.class)
+                .web(WebApplicationType.NONE)
+                .profiles("prod")
+                .properties(props)
+                .run()) {
+            assertThat(context.getEnvironment().getProperty("server.forward-headers-strategy"))
+                    .isEqualTo("framework");
+            assertThat(context.getEnvironment().getProperty(
+                    "aprovaflow.security.rate-limit.trust-proxy-headers", Boolean.class))
+                    .isTrue();
+            assertThat(context.getEnvironment().getProperty("springdoc.api-docs.enabled", Boolean.class))
+                    .isFalse();
+            assertThat(context.getEnvironment().getProperty("springdoc.swagger-ui.enabled", Boolean.class))
+                    .isFalse();
+            assertThat(context.getEnvironment().getProperty("logging.level.com.aprovaflow"))
+                    .isEqualTo("INFO");
+        }
+    }
+
+    @Test
     void applicationFailsClosedWhenDatabaseEnvVarsAreMissing() {
         assertThatThrownBy(() -> new SpringApplicationBuilder(ConfigStub.class)
                 .web(WebApplicationType.NONE)

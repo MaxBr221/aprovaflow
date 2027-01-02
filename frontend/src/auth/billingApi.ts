@@ -2,9 +2,16 @@ import { apiClient } from "@/lib/api";
 import { isSafeExternalUrl } from "@/plans/types";
 import type { PlanType } from "./types";
 
+export type BillingCycle = "monthly" | "annual";
+
 export interface CheckoutSessionResponse {
   sessionId: string;
   checkoutUrl: string;
+}
+
+export interface CustomerPortalSessionResponse {
+  sessionId: string;
+  portalUrl: string;
 }
 
 export interface SubscriptionStatusResponse {
@@ -14,8 +21,20 @@ export interface SubscriptionStatusResponse {
   currentPeriodEnd: string | null;
 }
 
-export async function startProCheckout(): Promise<CheckoutSessionResponse> {
-  const response = await apiClient.post<CheckoutSessionResponse>("/api/v1/billing/checkout");
+export async function startProCheckout(
+  billingCycle: BillingCycle = "annual",
+): Promise<CheckoutSessionResponse> {
+  const response = await apiClient.post<CheckoutSessionResponse>(
+    "/api/v1/billing/checkout",
+    { billingCycle },
+  );
+  return response.data;
+}
+
+export async function createCustomerPortalSession(): Promise<CustomerPortalSessionResponse> {
+  const response = await apiClient.post<CustomerPortalSessionResponse>(
+    "/api/v1/billing/portal",
+  );
   return response.data;
 }
 

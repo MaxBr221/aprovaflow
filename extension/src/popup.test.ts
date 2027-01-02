@@ -54,6 +54,7 @@ describe("popup da extensão (POS-04)", () => {
   it("lê placar da aba ativa no Tec Concursos, permite edição manual, valida e envia para /foco", async () => {
     const doc = renderPopupMarkup();
     const setStorage = vi.fn().mockResolvedValue(undefined);
+    const ensurePermission = vi.fn().mockResolvedValue(undefined);
     const dispatch = vi.fn().mockResolvedValue({
       mode: "createdTab",
       targetUrl: "http://localhost:5173/foco?importScoreboard=1",
@@ -62,6 +63,7 @@ describe("popup da extensão (POS-04)", () => {
     const deps: PopupRuntimeDeps = {
       getStoredAppBaseUrl: vi.fn().mockResolvedValue("http://localhost:5173"),
       setStoredAppBaseUrl: setStorage,
+      ensureAppOriginPermission: ensurePermission,
       getActiveTab: vi.fn().mockResolvedValue({
         id: 10,
         url: "https://www.tecconcursos.com.br/s/Q777",
@@ -116,6 +118,7 @@ describe("popup da extensão (POS-04)", () => {
       );
     });
     expect(setStorage).toHaveBeenCalledWith("http://127.0.0.1:5173");
+    expect(ensurePermission).toHaveBeenCalledWith("http://127.0.0.1:5173");
     const successEl = doc.getElementById("popup-success") as HTMLElement;
     expect(successEl.hidden).toBe(false);
     expect(successEl.textContent).toMatch(/enviado/i);

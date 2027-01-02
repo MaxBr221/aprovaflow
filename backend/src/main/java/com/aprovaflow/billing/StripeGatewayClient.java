@@ -25,15 +25,17 @@ public class StripeGatewayClient {
     public CheckoutSessionResponse createProCheckoutSession(
             UUID userId,
             String email,
-            String existingCustomerId) {
+            String existingCustomerId,
+            BillingCycle billingCycle) {
         if (!properties.isCheckoutConfigured()) {
             throw new BusinessRuleException(
                     "Checkout Stripe não configurado neste ambiente.");
         }
+        String resolvedPriceId = properties.resolvePriceId(billingCycle);
 
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("mode", "subscription");
-        form.add("line_items[0][price]", properties.priceId());
+        form.add("line_items[0][price]", resolvedPriceId);
         form.add("line_items[0][quantity]", "1");
         form.add("success_url", properties.checkoutSuccessUrl());
         form.add("cancel_url", properties.checkoutCancelUrl());
@@ -67,5 +69,42 @@ public class StripeGatewayClient {
                     "Resposta inválida do gateway ao criar sessão de checkout.");
         }
         return new CheckoutSessionResponse(sessionId, checkoutUrl);
+    }
+
+    public CustomerPortalSessionResponse createBillingPortalSession(String customerId) {
+        if (!properties.isPortalConfigured()) {
+            throw new BusinessRuleException(
+                    "Portal de assinatura Stripe não configurado neste ambiente.");
+        }
+        if (customerId == null || customerId.isBlank()) {
+            throw new BusinessRuleException(
+                    "Nenhuma assinatura Stripe vinculada a esta conta.");
+        }
+
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("customer", customerId);
+        form.add("return_url", properties.portalReturnUrl());
+
+        final JsonNode response;
+        try {
+            response = restClient.post()
+                    .uri("/v1/billing_portal/sessions")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + properties.secretKey())
+                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .body(form)
+                    .retrieve()
+                    .body(JsonNode.class);
+        } catch (RestClientException ex) {
+            throw new BusinessRuleException(
+                    "Não foi possível abrir o portal de assinatura no Stripe.");
+        }
+
+        String sessionId = response != null ? response.path("id").asText("") : "";
+        String portalUrl = response != null ? response.path("url").asText("") : "";
+        if (sessionId.isBlank() || portalUrl.isBlank()) {
+            throw new BusinessRuleException(
+                    "Resposta inválida do gateway ao abrir o portal de assinatura.");
+        }
+        return new CustomerPortalSessionResponse(sessionId, portalUrl);
     }
 }

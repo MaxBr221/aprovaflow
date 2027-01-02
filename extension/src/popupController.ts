@@ -25,6 +25,7 @@ type PopupMode = "scoreboard" | "flashcard";
 export interface PopupRuntimeDeps {
   getStoredAppBaseUrl(): Promise<string | null>;
   setStoredAppBaseUrl(url: string): Promise<void>;
+  ensureAppOriginPermission?(appBaseUrl: string): Promise<void>;
   getActiveTab(): Promise<{ id?: number; url?: string } | null>;
   extractFromTab(tabId: number): Promise<ExtractedScoreboard | null>;
   extractQuestionFromTab?(tabId: number): Promise<ExtractedQuestionDraft | null>;
@@ -170,6 +171,30 @@ export async function initializePopup(
     const selectedSource =
       sourceSelect.value === "QCONCURSOS" ? "QCONCURSOS" : "TEC_CONCURSOS";
 
+    async function submitDispatch(
+      targetUrl: string,
+      run: () => Promise<ImportDispatchResult>,
+      targetLabel: "/foco" | "/revisoes",
+      noun: string,
+    ): Promise<void> {
+      submitBtn.disabled = true;
+      try {
+        await deps.setStoredAppBaseUrl(targetUrl);
+        await deps.ensureAppOriginPermission?.(targetUrl);
+        const dispatchResult = await run();
+        successBox.textContent =
+          dispatchResult.mode === "postMessage"
+            ? `${noun} enviado para a aba ${targetLabel} ativa.`
+            : `${noun} enviado para ${targetLabel} no AprovaFlow.`;
+        successBox.hidden = false;
+      } catch {
+        errorBox.textContent = `Não foi possível enviar o ${noun.toLowerCase()} para o AprovaFlow.`;
+        errorBox.hidden = false;
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
     if (currentMode === "flashcard") {
       const validation = validateFlashcardInput({
         source: selectedSource,
@@ -183,31 +208,19 @@ export async function initializePopup(
         errorBox.hidden = false;
         return;
       }
-      if (!deps.dispatchFlashcardToAprovaFlow) {
+      const sendFlashcard = deps.dispatchFlashcardToAprovaFlow;
+      if (!sendFlashcard) {
         errorBox.textContent = "Envio de flashcard não disponível neste contexto.";
         errorBox.hidden = false;
         return;
       }
 
-      submitBtn.disabled = true;
-      try {
-        await deps.setStoredAppBaseUrl(normalizedUrl);
-        const dispatchResult = await deps.dispatchFlashcardToAprovaFlow(
-          validation.payload,
-          normalizedUrl,
-        );
-        successBox.textContent =
-          dispatchResult.mode === "postMessage"
-            ? "Flashcard enviado para a aba /revisoes ativa."
-            : "Flashcard enviado para /revisoes no AprovaFlow.";
-        successBox.hidden = false;
-      } catch {
-        errorBox.textContent =
-          "Não foi possível enviar o flashcard para o AprovaFlow.";
-        errorBox.hidden = false;
-      } finally {
-        submitBtn.disabled = false;
-      }
+      await submitDispatch(
+        normalizedUrl,
+        () => sendFlashcard(validation.payload, normalizedUrl),
+        "/revisoes",
+        "Flashcard",
+      );
       return;
     }
 
@@ -226,25 +239,12 @@ export async function initializePopup(
       return;
     }
 
-    submitBtn.disabled = true;
-    try {
-      await deps.setStoredAppBaseUrl(normalizedUrl);
-      const dispatchResult = await deps.dispatchToAprovaFlow(
-        validation.payload,
-        normalizedUrl,
-      );
-      successBox.textContent =
-        dispatchResult.mode === "postMessage"
-          ? "Placar enviado para a aba /foco ativa."
-          : "Placar enviado para /foco no AprovaFlow.";
-      successBox.hidden = false;
-    } catch {
-      errorBox.textContent =
-        "Não foi possível enviar o placar para o AprovaFlow.";
-      errorBox.hidden = false;
-    } finally {
-      submitBtn.disabled = false;
-    }
+    await submitDispatch(
+      normalizedUrl,
+      () => deps.dispatchToAprovaFlow(validation.payload, normalizedUrl),
+      "/foco",
+      "Placar",
+    );
   }
 }
 

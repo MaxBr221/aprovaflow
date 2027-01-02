@@ -49,6 +49,11 @@ public class BillingService {
 
     @Transactional
     public CheckoutSessionResponse startProCheckout(UUID currentUserId) {
+        return startProCheckout(currentUserId, BillingCycle.ANNUAL);
+    }
+
+    @Transactional
+    public CheckoutSessionResponse startProCheckout(UUID currentUserId, BillingCycle billingCycle) {
         User student = UserOwnedResources.requireOwned(
                 userRepository.findById(currentUserId),
                 USER_NOT_FOUND);
@@ -63,7 +68,8 @@ public class BillingService {
         CheckoutSessionResponse session = stripeGatewayClient.createProCheckoutSession(
                 student.getId(),
                 student.getEmail(),
-                existingCustomerId);
+                existingCustomerId,
+                billingCycle != null ? billingCycle : BillingCycle.ANNUAL);
 
         Instant now = clock.instant();
         Subscription subscription = existing
@@ -79,6 +85,21 @@ public class BillingService {
         subscriptionRepository.saveAndFlush(subscription);
 
         return session;
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerPortalSessionResponse createCustomerPortalSession(UUID currentUserId) {
+        UserOwnedResources.requireOwned(
+                userRepository.findById(currentUserId),
+                USER_NOT_FOUND);
+
+        String customerId = subscriptionRepository.findByUserId(currentUserId)
+                .map(Subscription::getExternalCustomerId)
+                .filter(id -> id != null && !id.isBlank())
+                .orElseThrow(() -> new BusinessRuleException(
+                        "Nenhuma assinatura Stripe vinculada a esta conta."));
+
+        return stripeGatewayClient.createBillingPortalSession(customerId);
     }
 
     @Transactional(readOnly = true)

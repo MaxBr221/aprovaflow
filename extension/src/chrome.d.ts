@@ -47,6 +47,16 @@ declare global {
       const local: StorageArea;
     }
 
+    namespace permissions {
+      interface Permissions {
+        origins?: string[];
+        permissions?: string[];
+      }
+
+      function contains(permissions: Permissions): Promise<boolean>;
+      function request(permissions: Permissions): Promise<boolean>;
+    }
+
     namespace runtime {
       interface MessageSender {
         tab?: tabs.Tab;

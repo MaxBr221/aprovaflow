@@ -1,34 +1,25 @@
 import { useEffect, useState } from "react";
-import { Check, Crown, Sparkles } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Check, Crown, ExternalLink, Sparkles } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
-import { getSubscriptionStatus, type SubscriptionStatusResponse } from "@/auth/billingApi";
+import {
+  getSubscriptionStatus,
+  type BillingCycle,
+  type SubscriptionStatusResponse,
+} from "@/auth/billingApi";
 import { getMyEntitlements } from "@/auth/entitlementsApi";
 import type { PlanEntitlements } from "@/auth/types";
 import { useProCheckout } from "@/auth/useProCheckout";
 import { Button } from "@/components/ui/button";
 import { useAiQuota } from "@/ai/useAiQuota";
 import { cn } from "@/lib/utils";
-
-type BillingCycle = "annual" | "monthly";
-
-const FREE_FEATURES: ReadonlyArray<string> = [
-  "Até 1 edital ativo com ciclo de estudos por peso",
-  "Cronômetro Foco, Pomodoro, Modo Zen e extensão Tec/QC",
-  "Revisões Inteligentes no semáforo + Flashcards Anki SM-2",
-  "Histórico de desempenho dos últimos 7 dias",
-  "Até 10 anotações no Caderno de Erros",
-  "1 extração de edital com IA e 3 análises/gerações por mês",
-];
-
-const PRO_FEATURES: ReadonlyArray<string> = [
-  "Editais ilimitados com mesclagem inteligente entre concursos",
-  "Histórico completo (30, 90, 365 dias, Total, Customizar e CSV)",
-  "Flashcards Anki ilimitados com Lacuna (Cloze) para Lei Seca",
-  "Extrator de Editais por PDF/texto: até 20 extrações por mês com IA",
-  "Gerador de Flashcards Anki e checklists críticos com IA: 60/mês",
-  "Simulados com nota líquida Cebraspe/Custom e linha de nota de corte",
-];
+import {
+  FREE_FEATURES,
+  PRO_ANNUAL_MONTHLY_PRICE,
+  PRO_ANNUAL_TOTAL_PRICE,
+  PRO_FEATURES,
+  PRO_MONTHLY_PRICE,
+} from "@/plans/planShowcase";
 
 function formatSubscriptionEnd(iso: string | null): string | null {
   if (!iso) {
@@ -43,12 +34,15 @@ function formatSubscriptionEnd(iso: string | null): string | null {
 
 export function PlansPage() {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
   const [cycle, setCycle] = useState<BillingCycle>("annual");
   const [entitlements, setEntitlements] = useState<PlanEntitlements | null>(null);
   const [subscription, setSubscription] = useState<SubscriptionStatusResponse | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const { quota: aiQuota } = useAiQuota();
-  const { startingCheckout, startCheckout } = useProCheckout(setCheckoutError);
+  const { startingCheckout, startingPortal, startCheckout, openCustomerPortal } =
+    useProCheckout(setCheckoutError);
+  const checkoutFeedback = searchParams.get("checkout");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -127,6 +121,24 @@ export function PlansPage() {
           </button>
         </div>
       </div>
+
+      {checkoutFeedback === "success" && (
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-300"
+        >
+          Pagamento concluído! Seu plano Pro pode levar alguns segundos para sincronizar com a Stripe — recarregue caso o selo ainda não apareça.
+        </div>
+      )}
+
+      {checkoutFeedback === "cancel" && (
+        <div
+          role="status"
+          className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground"
+        >
+          Checkout cancelado. Nenhuma cobrança foi realizada.
+        </div>
+      )}
 
       {checkoutError && (
         <div
@@ -207,13 +219,13 @@ export function PlansPage() {
             <div className="space-y-1">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-3xl font-bold tracking-tight">
-                  {cycle === "annual" ? "R$ 17,90" : "R$ 29,90"}
+                  {cycle === "annual" ? PRO_ANNUAL_MONTHLY_PRICE : PRO_MONTHLY_PRICE}
                 </span>
                 <span className="text-xs text-muted-foreground">/mês</span>
               </div>
               <p className="text-xs text-muted-foreground">
                 {cycle === "annual"
-                  ? "Equivalente a R$ 214,80 no plano anual (40% de economia vs mensal)."
+                  ? `Equivalente a ${PRO_ANNUAL_TOTAL_PRICE} no plano anual (40% de economia vs mensal).`
                   : "Cobrança mensal flexível sem fidelidade."}
               </p>
             </div>
@@ -230,16 +242,30 @@ export function PlansPage() {
 
           <div className="space-y-2 border-t border-border pt-4">
             {isPro ? (
-              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-center text-sm font-medium text-emerald-800 dark:text-emerald-300">
-                Seu plano Pro está ativo
-                {periodEndLabel ? ` (vigência até ${periodEndLabel})` : ""}.
+              <div className="space-y-2">
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-center text-sm font-medium text-emerald-800 dark:text-emerald-300">
+                  Seu plano Pro está ativo
+                  {periodEndLabel ? ` (vigência até ${periodEndLabel})` : ""}.
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  disabled={startingPortal}
+                  onClick={() => void openCustomerPortal()}
+                >
+                  <ExternalLink className="size-4" aria-hidden="true" />
+                  {startingPortal
+                    ? "Abrindo portal Stripe..."
+                    : "Gerenciar ou cancelar assinatura"}
+                </Button>
               </div>
             ) : (
               <Button
                 type="button"
                 className="w-full"
                 disabled={startingCheckout}
-                onClick={() => void startCheckout()}
+                onClick={() => void startCheckout(cycle)}
               >
                 <Crown className="size-4" aria-hidden="true" />
                 {startingCheckout ? "Abrindo checkout..." : "Assinar Pro agora"}

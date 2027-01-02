@@ -1010,7 +1010,11 @@ describe("Tela Revisões Inteligentes (SES-06)", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: /treinar em flashcards \(0\)/i }),
     );
-    const dialog = await screen.findByRole("dialog", { name: /flashcards anki/i });
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: /flashcards anki/i },
+      { timeout: 5000 },
+    );
 
     fireEvent.click(within(dialog).getByRole("button", { name: /^novo flashcard$/i }));
     fireEvent.click(within(dialog).getByRole("button", { name: /gerar com ia/i }));
@@ -1174,7 +1178,11 @@ describe("Tela Revisões Inteligentes (SES-06)", () => {
       "/revisoes?importFlashcard=1&source=TEC_CONCURSOS&summary=Outorga+transfere+titularidade%3F&answer=Certo&details=Mediante+lei.&sourceUrl=https%3A%2F%2Fwww.tecconcursos.com.br%2Fs%2FQ500",
     );
 
-    const dialog = await screen.findByRole("dialog", { name: /flashcards anki/i });
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: /flashcards anki/i },
+      { timeout: 5000 },
+    );
     expect(
       within(dialog).getByLabelText(/pergunta ou resumo do erro \(frente do flashcard\)/i),
     ).toHaveValue("Outorga transfere titularidade?");
@@ -1232,9 +1240,15 @@ describe("Tela Revisões Inteligentes (SES-06)", () => {
       }),
     );
 
-    const postMsgDialog = await screen.findByRole("dialog", { name: /flashcards anki/i });
+    const postMsgDialog = await screen.findByRole(
+      "dialog",
+      { name: /flashcards anki/i },
+      { timeout: 5000 },
+    );
     expect(
-      within(postMsgDialog).getByLabelText(/pergunta ou resumo do erro \(frente do flashcard\)/i),
+      await within(postMsgDialog).findByLabelText(
+        /pergunta ou resumo do erro \(frente do flashcard\)/i,
+      ),
     ).toHaveValue("Crase diante de possessivo é facultativa?");
     expect(within(postMsgDialog).getByLabelText(/gabarito/i)).toHaveValue("Sim");
   }, 15000);

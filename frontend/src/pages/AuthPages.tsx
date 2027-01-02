@@ -199,6 +199,20 @@ export function LoginPage() {
             Criar conta
           </Link>
         </p>
+
+        <div className="flex flex-wrap items-center justify-center gap-3 border-t border-border pt-3 text-xs text-muted-foreground">
+          <Link to="/ajuda" className="hover:text-foreground hover:underline">
+            Ajuda e suporte
+          </Link>
+          <span aria-hidden="true">•</span>
+          <Link to="/termos" className="hover:text-foreground hover:underline">
+            Termos
+          </Link>
+          <span aria-hidden="true">•</span>
+          <Link to="/privacidade" className="hover:text-foreground hover:underline">
+            Privacidade
+          </Link>
+        </div>
       </div>
     </main>
   );
@@ -332,6 +346,20 @@ export function RegisterPage() {
             Entrar
           </Link>
         </p>
+
+        <div className="flex flex-wrap items-center justify-center gap-3 border-t border-border pt-3 text-xs text-muted-foreground">
+          <Link to="/ajuda" className="hover:text-foreground hover:underline">
+            Ajuda e suporte
+          </Link>
+          <span aria-hidden="true">•</span>
+          <Link to="/termos" className="hover:text-foreground hover:underline">
+            Termos
+          </Link>
+          <span aria-hidden="true">•</span>
+          <Link to="/privacidade" className="hover:text-foreground hover:underline">
+            Privacidade
+          </Link>
+        </div>
       </div>
     </main>
   );

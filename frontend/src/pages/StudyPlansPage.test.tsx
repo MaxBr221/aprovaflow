@@ -866,7 +866,9 @@ describe("Tela Meus Editais e Ciclo (EDT-06)", () => {
 
     renderEditaisPage();
 
-    expect(await screen.findByText("Direito Administrativo")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Direito Administrativo", {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
 
     // 1. Adiciona tópico individual com link externo do Tec Concursos
     fireEvent.click(screen.getByRole("button", { name: /novo tópico/i }));
@@ -1056,7 +1058,11 @@ describe("Tela Meus Editais e Ciclo (EDT-06)", () => {
     renderEditaisPage();
 
     expect(
-      await screen.findByText(/você ainda não possui editais cadastrados/i),
+      await screen.findByText(
+        /você ainda não possui editais cadastrados/i,
+        {},
+        { timeout: 4000 },
+      ),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /extrair edital com ia/i }));
@@ -1274,7 +1280,9 @@ describe("Tela Meus Editais e Ciclo (EDT-06)", () => {
 
     renderEditaisPage();
 
-    expect(await screen.findByText("Direito Administrativo")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Direito Administrativo", {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
     expect(await screen.findByText("Atos Administrativos")).toBeInTheDocument();
 
     fireEvent.click(

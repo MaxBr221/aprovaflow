@@ -1,0 +1,21 @@
+server:
+  forward-headers-strategy: framework
+
+logging:
+  level:
+    com.aprovaflow: INFO
+
+spring:
+  jpa:
+    show-sql: false
+
+springdoc:
+  api-docs:
+    enabled: ${OPENAPI_ENABLED:false}
+  swagger-ui:
+    enabled: ${OPENAPI_ENABLED:false}
+
+aprovaflow:
+  security:
+    rate-limit:
+      trust-proxy-headers: ${TRUST_PROXY_HEADERS:true}

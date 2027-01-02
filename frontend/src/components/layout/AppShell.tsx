@@ -5,6 +5,7 @@ import {
   CalendarPlus,
   Crown,
   Flame,
+  LifeBuoy,
   LogOut,
   MailWarning,
   Moon,
@@ -15,7 +16,7 @@ import {
   Sun,
   Timer,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { AccountSettingsModal } from "@/auth/AccountSettingsModal";
 import { resendVerification } from "@/auth/authApi";
@@ -97,7 +98,7 @@ function EmailVerificationBanner({ email }: { email: string }) {
   );
 }
 
-export function AppShell() {
+export function AppShell({ children }: { children?: ReactNode } = {}) {
   const { user, logout } = useAuth();
   const focusTimer = useOptionalFocusTimer();
   const themeContext = useOptionalTheme();
@@ -330,6 +331,17 @@ export function AppShell() {
                   <Crown className="size-3.5 text-amber-500" aria-hidden="true" />
                   Assinatura Pro
                 </Button>
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 w-full justify-start px-2 text-xs"
+                  onClick={() => navigate("/ajuda")}
+                >
+                  <LifeBuoy className="size-3.5 text-primary" aria-hidden="true" />
+                  Ajuda e suporte
+                </Button>
               </div>
             )}
             <Button
@@ -355,7 +367,7 @@ export function AppShell() {
           {!isZenMode && user && user.emailVerified === false && (
             <EmailVerificationBanner email={user.email} />
           )}
-          <Outlet />
+          {children ?? <Outlet />}
         </main>
 
         <AccountSettingsModal open={accountOpen} onClose={() => setAccountOpen(false)} />
@@ -446,6 +458,16 @@ export function AppShell() {
               type="button"
               variant="ghost"
               size="icon"
+              aria-label="Ajuda e suporte"
+              onClick={() => navigate("/ajuda")}
+              className="size-8"
+            >
+              <LifeBuoy className="size-4 text-primary" aria-hidden="true" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
               aria-label="Alternar tema"
               onClick={handleToggleTheme}
               className="size-8"
@@ -490,7 +512,7 @@ export function AppShell() {
         {!isZenMode && user && user.emailVerified === false && (
           <EmailVerificationBanner email={user.email} />
         )}
-        <Outlet />
+        {children ?? <Outlet />}
       </main>
 
       {!isZenMode && (

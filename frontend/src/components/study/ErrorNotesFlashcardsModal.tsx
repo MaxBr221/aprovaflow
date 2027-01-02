@@ -117,6 +117,23 @@ export function ErrorNotesFlashcardsModal({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const wasOpenRef = useRef(false);
   const aiImageInputRef = useRef<HTMLInputElement | null>(null);
+  const [prevOpenProp, setPrevOpenProp] = useState(false);
+  const [prevDraftProp, setPrevDraftProp] = useState<typeof initialDraft>(null);
+
+  if (open !== prevOpenProp || initialDraft !== prevDraftProp) {
+    const opening = open && !prevOpenProp;
+    const draftArrived = Boolean(initialDraft && initialDraft !== prevDraftProp);
+    if (open && (opening || draftArrived)) {
+      if (initialDraft) {
+        setCreateOpen(true);
+        setCreateTab("manual");
+      } else if (opening) {
+        setCreateOpen(false);
+      }
+    }
+    setPrevOpenProp(open);
+    setPrevDraftProp(initialDraft);
+  }
 
   const pendingNotes = useMemo(
     () => notes.filter((note) => !note.resolved),
@@ -144,23 +161,13 @@ export function ErrorNotesFlashcardsModal({
         dueNotes.length > 0 ? "due" : pendingNotes.length > 0 ? "all" : "due";
       setQueueMode(initialMode);
       resetDeckForMode(initialMode, notes);
-      setCreateOpen(Boolean(initialDraft));
-      setCreateTab("manual");
       setAiDrafts([]);
       setAiSourceText("");
       setAiImage(null);
       setSaving(false);
     }
     wasOpenRef.current = open;
-  }, [open, notes, dueNotes.length, pendingNotes.length, initialDraft]);
-
-  useEffect(() => {
-    if (!open || !initialDraft) {
-      return;
-    }
-    setCreateOpen(true);
-    setCreateTab("manual");
-  }, [open, initialDraft]);
+  }, [open, notes, dueNotes.length, pendingNotes.length]);
 
   useEffect(() => {
     if (!selectedTopicId && topicOptions.length > 0) {

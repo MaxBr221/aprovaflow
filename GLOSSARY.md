@@ -56,3 +56,9 @@ Bateria curta (3 a 5 questões inéditas no estilo Cebraspe ou múltipla escolha
 
 _Avoid_: Banco estático de questões prontas sem relação com os erros do aluno
 
+### Chamado de Suporte (`/ajuda`)
+
+Solicitação estruturada de ajuda, relato de erro, dúvida de assinatura ou sugestão enviada por um **Estudante** autenticado ou visitante pré-cadastro, persistida em banco (`support_tickets`) com notificação opcional por e-mail (`Reply-To` para retorno direto).
+
+_Avoid_: Mensagem perdida sem registro quando SMTP estiver desativado
+

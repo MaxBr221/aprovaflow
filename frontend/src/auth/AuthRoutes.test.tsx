@@ -79,8 +79,8 @@ describe("Proteção de rotas e fluxos de autenticação (AUT-07)", () => {
     localStorage.clear();
   });
 
-  it("bloqueia as 5 rotas privadas para visitantes, redirecionando para /login com botão Entrar com Google", async () => {
-    const privateRoutes = ["/", "/editais", "/foco", "/revisoes", "/desempenho"];
+  it("bloqueia as rotas privadas para visitantes, redirecionando para /login com botão Entrar com Google", async () => {
+    const privateRoutes = ["/editais", "/foco", "/revisoes", "/desempenho", "/planos"];
 
     for (const route of privateRoutes) {
       const { unmount } = renderApp(route);
