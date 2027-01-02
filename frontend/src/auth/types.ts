@@ -15,7 +15,9 @@ export interface UserProfile {
   email: string;
   authProvider: AuthProviderType;
   emailVerified?: boolean;
+  isAdmin?: boolean;
   planType: PlanType;
+  proCourtesyExpiresAt?: string | null;
   weeklyGoalMinutes: number;
   currentStreakDays: number;
   lastStudyDate: string | null;
@@ -69,6 +71,7 @@ export function isUserProfile(value: unknown): value is UserProfile {
     typeof candidate.email === "string" &&
     (candidate.authProvider === "LOCAL" || candidate.authProvider === "GOOGLE") &&
     (!("emailVerified" in candidate) || typeof candidate.emailVerified === "boolean") &&
+    (!("isAdmin" in candidate) || typeof candidate.isAdmin === "boolean") &&
     (candidate.planType === "FREE" || candidate.planType === "PRO") &&
     typeof candidate.weeklyGoalMinutes === "number" &&
     typeof candidate.currentStreakDays === "number" &&

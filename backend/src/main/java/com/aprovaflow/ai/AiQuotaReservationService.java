@@ -50,7 +50,7 @@ public class AiQuotaReservationService {
         }
 
         AiQuotaWindow window = AiQuotaWindow.current(clock, aiProperties.pendingReservationTtl());
-        PlanType planType = student.getPlanType();
+        PlanType planType = student.effectivePlanType(clock.instant());
         int limit = aiProperties.monthlyLimitFor(planType, operation);
         long activeUsed = usageLogRepository.countActiveUsage(
                 userId,

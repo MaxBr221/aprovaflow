@@ -38,7 +38,7 @@ public class PlanLimitsPolicy {
         User student = UserOwnedResources.requireOwned(
                 userRepository.findById(userId),
                 USER_NOT_FOUND);
-        return student.getPlanType();
+        return student.effectivePlanType(clock.instant());
     }
 
     public void requirePlanCreationAllowed(UUID userId, long currentPlansCount) {

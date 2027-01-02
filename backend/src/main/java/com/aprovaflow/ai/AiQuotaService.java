@@ -52,7 +52,7 @@ public class AiQuotaService {
             counts.put(projection.getOperation(), projection.getActiveCount());
         }
 
-        PlanType planType = student.getPlanType();
+        PlanType planType = student.effectivePlanType(clock.instant());
         AiModelSelection model = aiProperties.modelSelectionFor(planType);
         return new AiQuotaResponse(
                 planType,

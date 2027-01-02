@@ -50,6 +50,12 @@ public class SupportTicket {
     @Column(name = "status", nullable = false, length = 24)
     private SupportTicketStatus status;
 
+    @Column(name = "admin_reply", length = 3000)
+    private String adminReply;
+
+    @Column(name = "replied_at")
+    private Instant repliedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -188,6 +194,23 @@ public class SupportTicket {
 
     public SupportTicketStatus getStatus() {
         return status;
+    }
+
+    public String getAdminReply() {
+        return adminReply;
+    }
+
+    public Instant getRepliedAt() {
+        return repliedAt;
+    }
+
+    public void recordAdminReply(String rawReply, SupportTicketStatus nextStatus, Instant now) {
+        Instant timestamp = Objects.requireNonNull(now, "Timestamp é obrigatório.");
+        this.adminReply = normalizeRequiredText(
+                rawReply, 3000, "Informe a resposta para enviar ao usuário.");
+        this.status = nextStatus != null ? nextStatus : SupportTicketStatus.RESOLVED;
+        this.repliedAt = timestamp;
+        this.updatedAt = timestamp;
     }
 
     public Instant getCreatedAt() {

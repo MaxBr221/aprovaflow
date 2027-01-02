@@ -16,6 +16,7 @@ import { SmartReviewsPage } from "@/pages/SmartReviewsPage";
 import { StudyPlansPage } from "@/pages/StudyPlansPage";
 import { SupportHelpContent, SupportHelpPublicPage } from "@/pages/SupportHelpPage";
 import { TodayPage } from "@/pages/TodayPage";
+import { AdminPage } from "@/pages/AdminPage";
 import { AnalyticsPage } from "@/pages/AnalyticsPage";
 import { ToastProvider } from "@/components/ui/ToastContext";
 import { FocusTimerProvider } from "@/study/FocusTimerContext";
@@ -51,6 +52,14 @@ function SupportHelpRoute() {
   return <SupportHelpPublicPage />;
 }
 
+function AdminRoute() {
+  const { user } = useAuth();
+  if (!user?.isAdmin) {
+    return <Navigate to="/" replace />;
+  }
+  return <AdminPage />;
+}
+
 export default function App() {
   return (
     <ThemeProvider>
@@ -77,6 +86,7 @@ export default function App() {
                 <Route path="/revisoes" element={<SmartReviewsPage />} />
                 <Route path="/desempenho" element={<AnalyticsPage />} />
                 <Route path="/planos" element={<PlansPage />} />
+                <Route path="/admin" element={<AdminRoute />} />
               </Route>
             </Route>
 

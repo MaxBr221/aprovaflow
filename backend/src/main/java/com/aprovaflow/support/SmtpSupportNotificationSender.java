@@ -77,4 +77,63 @@ public class SmtpSupportNotificationSender implements SupportNotificationSender 
                     ex.getMessage());
         }
     }
+
+    @Override
+    public void sendAdminReplyToRequester(SupportTicket ticket) {
+        String senderFrom = mailProperties.from() == null ? "" : mailProperties.from().trim();
+        if (senderFrom.isEmpty() || senderFrom.toLowerCase(java.util.Locale.ROOT).endsWith(".local")) {
+            log.warn(
+                    "Remetente SMTP não configurado para domínio externo (MAIL_FROM={}). Resposta do chamado {} salva apenas no banco.",
+                    senderFrom,
+                    ticket.getId());
+            return;
+        }
+        if (ticket.getAdminReply() == null || ticket.getAdminReply().isBlank()) {
+            return;
+        }
+
+        String subject = "Re: [AprovaFlow Suporte] " + ticket.getSubject();
+        String body = """
+                Olá, %s!
+
+                Respondemos sua solicitação na Central de Ajuda do AprovaFlow:
+
+                %s
+
+                ---
+                Protocolo: %s
+                Assunto original: %s
+                Sua mensagem:
+                %s
+
+                Atenciosamente,
+                Equipe AprovaFlow
+                """.formatted(
+                ticket.getRequesterName(),
+                ticket.getAdminReply(),
+                ticket.getId(),
+                ticket.getSubject(),
+                ticket.getMessage());
+
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper =
+                    new MimeMessageHelper(message, false, StandardCharsets.UTF_8.name());
+            helper.setFrom(senderFrom);
+            helper.setTo(ticket.getRequesterEmail());
+            String replyTo = supportProperties.resolveRecipient(senderFrom);
+            if (!replyTo.isBlank()) {
+                helper.setReplyTo(replyTo);
+            }
+            helper.setSubject(subject);
+            helper.setText(body, false);
+            mailSender.send(message);
+        } catch (MessagingException | MailException ex) {
+            log.warn(
+                    "Resposta do chamado {} salva no banco, mas falhou ao enviar e-mail para {}: {}",
+                    ticket.getId(),
+                    ticket.getRequesterEmail(),
+                    ex.getMessage());
+        }
+    }
 }

@@ -106,4 +106,46 @@ class SupportNotificationSenderTest {
 
         assertThatCode(() -> failingSender.sendNewTicketAlert(ticket)).doesNotThrowAnyException();
     }
+
+    @Test
+    void sendsAdminReplyEmailDirectlyToRequesterAndSwallowsSmtpErrors() throws Exception {
+        JavaMailSender mailSender = mock(JavaMailSender.class);
+        MimeMessage mimeMessage = new MimeMessage(Session.getInstance(new Properties()));
+        when(mailSender.createMimeMessage()).thenReturn(mimeMessage);
+
+        AuthMailProperties mailProps = new AuthMailProperties(
+                true,
+                "aprovaflow.br@gmail.com",
+                "https://aprovaflow.com.br",
+                "smtp-relay.brevo.com",
+                587,
+                "user",
+                "pass",
+                true,
+                true);
+        SupportProperties supportProps = new SupportProperties("aprovaflow.br@gmail.com");
+        SmtpSupportNotificationSender sender =
+                new SmtpSupportNotificationSender(mailSender, mailProps, supportProps);
+
+        Instant now = Instant.parse("2027-01-02T14:00:00Z");
+        SupportTicket ticket = SupportTicket.open(
+                null,
+                "Pedro",
+                "pedro@example.com",
+                SupportTicketCategory.QUESTION,
+                "Mesclar editais",
+                "Funciona para PF + PRF?",
+                "/planos",
+                now.minusSeconds(60));
+        ticket.recordAdminReply("Sim! No Pro você mescla quantos editais quiser.", SupportTicketStatus.RESOLVED, now);
+
+        sender.sendAdminReplyToRequester(ticket);
+
+        verify(mailSender).send(mimeMessage);
+        assertThat(mimeMessage.getSubject()).isEqualTo("Re: [AprovaFlow Suporte] Mesclar editais");
+        assertThat(((InternetAddress) mimeMessage.getAllRecipients()[0]).getAddress())
+                .isEqualTo("pedro@example.com");
+        assertThat(mimeMessage.getContent().toString())
+                .contains("Sim! No Pro você mescla quantos editais quiser.");
+    }
 }

@@ -1,13 +1,16 @@
 package com.aprovaflow.auth;
 
+import com.aprovaflow.admin.AdminProperties;
 import com.aprovaflow.common.exception.UnauthorizedException;
 import com.aprovaflow.user.AuthProvider;
 import com.aprovaflow.user.User;
 import com.aprovaflow.user.UserRepository;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
@@ -28,6 +31,7 @@ public class AuthLoginService {
     private final JwtEncoder jwtEncoder;
     private final JwtProperties jwtProperties;
     private final Clock clock;
+    private final AdminProperties adminProperties;
 
     public AuthLoginService(
             UserRepository userRepository,
@@ -35,11 +39,23 @@ public class AuthLoginService {
             JwtEncoder jwtEncoder,
             JwtProperties jwtProperties,
             Clock clock) {
+        this(userRepository, passwordEncoder, jwtEncoder, jwtProperties, clock, new AdminProperties(List.of()));
+    }
+
+    @Autowired
+    public AuthLoginService(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            JwtEncoder jwtEncoder,
+            JwtProperties jwtProperties,
+            Clock clock,
+            AdminProperties adminProperties) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtEncoder = jwtEncoder;
         this.jwtProperties = jwtProperties;
         this.clock = clock;
+        this.adminProperties = adminProperties != null ? adminProperties : new AdminProperties(List.of());
     }
 
     @Transactional(readOnly = true)
@@ -77,13 +93,15 @@ public class AuthLoginService {
                 token,
                 "Bearer",
                 jwtProperties.expiration().toSeconds(),
-                UserProfileResponse.from(user));
+                UserProfileResponse.from(
+                        user, now, adminProperties.isAdminEmail(user.getEmail())));
     }
 
     @Transactional(readOnly = true)
     public UserProfileResponse getProfile(UUID userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UnauthorizedException(INVALID_SESSION));
-        return UserProfileResponse.from(user);
+        return UserProfileResponse.from(
+                user, clock.instant(), adminProperties.isAdminEmail(user.getEmail()));
     }
 }

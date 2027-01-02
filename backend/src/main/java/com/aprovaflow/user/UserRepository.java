@@ -19,4 +19,15 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT u FROM User u WHERE u.id = :id")
     Optional<User> findByIdForUpdate(@Param("id") UUID id);
+
+    @Query("""
+            SELECT u FROM User u
+            WHERE (:term = ''
+                   OR LOWER(u.name) LIKE LOWER(CONCAT('%', :term, '%'))
+                   OR LOWER(u.email) LIKE LOWER(CONCAT('%', :term, '%')))
+            ORDER BY u.createdAt DESC
+            """)
+    java.util.List<User> searchForAdmin(
+            @Param("term") String term,
+            org.springframework.data.domain.Pageable pageable);
 }

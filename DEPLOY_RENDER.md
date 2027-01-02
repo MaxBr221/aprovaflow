@@ -29,6 +29,7 @@ Este repositório já inclui `render.yaml`, `backend/src/main/resources/applicat
 - `STRIPE_CHECKOUT_CANCEL_URL`: `https://<seu-frontend>/planos?checkout=cancel`
 - `STRIPE_PORTAL_RETURN_URL`: `https://<seu-frontend>/planos`
 - **E-mail e Suporte (`/ajuda`):** defina `MAIL_ENABLED=true`, `MAIL_FROM`, `SUPPORT_TO_EMAIL` (seu Gmail/e-mail que receberá as mensagens), `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` (ex.: Brevo ou Resend SMTP gratuito).
+- **Painel Admin (`/admin`):** `ADMIN_EMAILS` define os e-mails autorizados (separados por vírgula) a acessar `/admin`, responder chamados por e-mail e conceder Pro de cortesia.
 - **IA Gemini:** defina `AI_ENABLED=true` e `AI_API_KEY` com sua chave `AQ....` / Google AI Studio.
 
 > **Importante no Portal da Stripe:** no Dashboard da Stripe em **Billing -> Customer portal**, ative e salve a configuração do Customer Portal antes de colocar no ar, para que o botão **"Gerenciar ou cancelar assinatura"** funcione no modo Live.

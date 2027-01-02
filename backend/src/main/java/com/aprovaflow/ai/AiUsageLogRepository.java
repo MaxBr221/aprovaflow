@@ -44,4 +44,11 @@ public interface AiUsageLogRepository extends JpaRepository<AiUsageLog, UUID> {
 
         long getActiveCount();
     }
+
+    @Query("""
+            SELECT COUNT(l) FROM AiUsageLog l
+            WHERE l.usageMonth = :usageMonth
+              AND l.status = com.aprovaflow.ai.AiUsageStatus.COMPLETED
+            """)
+    long countCompletedInMonth(@Param("usageMonth") String usageMonth);
 }

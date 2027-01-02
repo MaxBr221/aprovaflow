@@ -84,6 +84,8 @@ aprovaflow:
     smtp-starttls: ${SMTP_STARTTLS:true}
   support:
     to-email: ${SUPPORT_TO_EMAIL:}
+  admin:
+    emails: ${ADMIN_EMAILS:}
   billing:
     stripe:
       secret-key: ${STRIPE_SECRET_KEY:}

@@ -120,7 +120,9 @@ describe("Central de Ajuda e Suporte (/ajuda)", () => {
             subject: "Sugestão de atalho no Foco",
             message: "Seria ótimo ter atalho de teclado para Modo Zen.",
             pageUrl: "/foco",
-            status: "IN_PROGRESS",
+            status: "RESOLVED",
+            adminReply: "Já adicionamos o botão rápido de Modo Zen na tela de Foco!",
+            repliedAt: "2027-01-01T19:30:00Z",
             createdAt: "2027-01-01T18:00:00Z",
           },
         ]);
@@ -146,6 +148,10 @@ describe("Central de Ajuda e Suporte (/ajuda)", () => {
 
     expect(
       await screen.findByText(/sugestão de atalho no foco/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/resposta da equipe aprovaflow/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/já adicionamos o botão rápido de modo zen/i),
     ).toBeInTheDocument();
     expect(screen.getByText(/ana@example.com/i)).toBeInTheDocument();
 

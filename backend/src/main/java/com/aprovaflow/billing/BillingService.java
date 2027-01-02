@@ -58,7 +58,8 @@ public class BillingService {
                 userRepository.findById(currentUserId),
                 USER_NOT_FOUND);
 
-        if (student.getPlanType() == PlanType.PRO) {
+        Instant now = clock.instant();
+        if (student.effectivePlanType(now) == PlanType.PRO) {
             throw new BusinessRuleException("Você já possui o plano Pro ativo.");
         }
 
@@ -71,7 +72,6 @@ public class BillingService {
                 existingCustomerId,
                 billingCycle != null ? billingCycle : BillingCycle.ANNUAL);
 
-        Instant now = clock.instant();
         Subscription subscription = existing
                 .map(sub -> {
                     sub.recordPendingCheckout(session.sessionId(), now);
@@ -108,16 +108,17 @@ public class BillingService {
                 userRepository.findById(currentUserId),
                 USER_NOT_FOUND);
 
+        PlanType effectivePlan = student.effectivePlanType(clock.instant());
         return subscriptionRepository.findByUserId(currentUserId)
                 .map(sub -> new SubscriptionResponse(
-                        student.getPlanType(),
+                        effectivePlan,
                         sub.getGateway(),
                         sub.getStatus(),
                         sub.getCurrentPeriodEnd()))
                 .orElseGet(() -> new SubscriptionResponse(
-                        student.getPlanType(),
+                        effectivePlan,
                         BillingGateway.STRIPE,
-                        student.getPlanType() == PlanType.PRO
+                        effectivePlan == PlanType.PRO
                                 ? SubscriptionStatus.ACTIVE
                                 : SubscriptionStatus.CANCELED,
                         null));

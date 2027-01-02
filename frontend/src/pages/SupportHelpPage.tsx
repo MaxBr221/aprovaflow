@@ -379,6 +379,17 @@ export function SupportHelpContent() {
                     </div>
                   </div>
                   <p className="text-sm text-muted-foreground">{ticket.message}</p>
+                  {ticket.adminReply && (
+                    <div className="mt-2 rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-2.5 text-sm">
+                      <p className="text-xs font-semibold text-primary">
+                        Resposta da equipe AprovaFlow
+                        {ticket.repliedAt ? ` • ${formatTicketDate(ticket.repliedAt)}` : ""}
+                      </p>
+                      <p className="mt-1 whitespace-pre-line text-foreground">
+                        {ticket.adminReply}
+                      </p>
+                    </div>
+                  )}
                   <p className="text-xs text-muted-foreground">
                     Enviado em {formatTicketDate(ticket.createdAt)} • Protocolo {ticket.id.slice(0, 8)}
                   </p>

@@ -15,7 +15,9 @@ public record UserProfileResponse(
         String email,
         AuthProvider authProvider,
         boolean emailVerified,
+        boolean isAdmin,
         PlanType planType,
+        Instant proCourtesyExpiresAt,
         int weeklyGoalMinutes,
         int currentStreakDays,
         LocalDate lastStudyDate,
@@ -29,7 +31,29 @@ public record UserProfileResponse(
                 user.getEmail(),
                 user.getAuthProvider(),
                 user.isEmailVerified(),
+                false,
                 user.getPlanType(),
+                user.getProCourtesyExpiresAt(),
+                user.getWeeklyGoalMinutes(),
+                user.getCurrentStreakDays(),
+                user.getLastStudyDate(),
+                user.getRestWeekdays(),
+                user.getCreatedAt());
+    }
+
+    public static UserProfileResponse from(User user, Instant now, boolean isAdmin) {
+        PlanType effectivePlan = user.effectivePlanType(now);
+        Instant courtesyExpiresAt =
+                effectivePlan == PlanType.PRO ? user.getProCourtesyExpiresAt() : null;
+        return new UserProfileResponse(
+                user.getId(),
+                user.getName(),
+                user.getEmail(),
+                user.getAuthProvider(),
+                user.isEmailVerified(),
+                isAdmin,
+                effectivePlan,
+                courtesyExpiresAt,
                 user.getWeeklyGoalMinutes(),
                 user.getCurrentStreakDays(),
                 user.getLastStudyDate(),

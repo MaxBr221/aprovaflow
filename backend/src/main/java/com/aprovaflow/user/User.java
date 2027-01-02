@@ -70,6 +70,9 @@ public class User {
     @Column(name = "rest_weekdays", length = 40)
     private Set<DayOfWeek> restWeekdays = EnumSet.noneOf(DayOfWeek.class);
 
+    @Column(name = "pro_courtesy_expires_at")
+    private Instant proCourtesyExpiresAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -201,7 +204,35 @@ public class User {
         }
         Instant timestamp = requireTimestamp(now);
         this.planType = newPlanType;
+        this.proCourtesyExpiresAt = null;
         this.updatedAt = timestamp;
+    }
+
+    public void grantCourtesyPro(Instant expiresAt, Instant now) {
+        Instant timestamp = requireTimestamp(now);
+        if (expiresAt != null && !expiresAt.isAfter(timestamp)) {
+            throw new BusinessRuleException("A validade da cortesia Pro deve ser uma data futura.");
+        }
+        this.planType = PlanType.PRO;
+        this.proCourtesyExpiresAt = expiresAt;
+        this.updatedAt = timestamp;
+    }
+
+    public void revokeCourtesyPro(Instant now) {
+        Instant timestamp = requireTimestamp(now);
+        this.planType = PlanType.FREE;
+        this.proCourtesyExpiresAt = null;
+        this.updatedAt = timestamp;
+    }
+
+    public PlanType effectivePlanType(Instant now) {
+        Instant timestamp = requireTimestamp(now);
+        if (this.planType == PlanType.PRO
+                && this.proCourtesyExpiresAt != null
+                && !timestamp.isBefore(this.proCourtesyExpiresAt)) {
+            return PlanType.FREE;
+        }
+        return this.planType;
     }
 
     public void registerStudySession(LocalDate studyDate, Instant now) {
@@ -394,6 +425,10 @@ public class User {
 
     public PlanType getPlanType() {
         return planType;
+    }
+
+    public Instant getProCourtesyExpiresAt() {
+        return proCourtesyExpiresAt;
     }
 
     public int getWeeklyGoalMinutes() {

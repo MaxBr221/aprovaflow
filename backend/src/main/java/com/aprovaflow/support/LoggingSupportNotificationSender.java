@@ -17,4 +17,14 @@ public class LoggingSupportNotificationSender implements SupportNotificationSend
                 ticket.getRequesterEmail(),
                 ticket.getSubject());
     }
+
+    @Override
+    public void sendAdminReplyToRequester(SupportTicket ticket) {
+        log.info(
+                "[DEV SUPPORT REPLY] id={} to={} status={} subject=\"{}\"",
+                ticket.getId(),
+                ticket.getRequesterEmail(),
+                ticket.getStatus(),
+                ticket.getSubject());
+    }
 }

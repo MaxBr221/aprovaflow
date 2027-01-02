@@ -12,6 +12,8 @@ public record SupportTicketResponse(
         String message,
         String pageUrl,
         SupportTicketStatus status,
+        String adminReply,
+        Instant repliedAt,
         Instant createdAt) {
 
     public static SupportTicketResponse fromEntity(SupportTicket ticket) {
@@ -24,6 +26,8 @@ public record SupportTicketResponse(
                 ticket.getMessage(),
                 ticket.getPageUrl(),
                 ticket.getStatus(),
+                ticket.getAdminReply(),
+                ticket.getRepliedAt(),
                 ticket.getCreatedAt());
     }
 }

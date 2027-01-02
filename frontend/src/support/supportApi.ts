@@ -27,6 +27,8 @@ export interface SupportTicketItem {
   message: string;
   pageUrl: string | null;
   status: SupportTicketStatus;
+  adminReply?: string | null;
+  repliedAt?: string | null;
   createdAt: string;
 }
 

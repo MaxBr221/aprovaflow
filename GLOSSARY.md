@@ -58,7 +58,14 @@ _Avoid_: Banco estático de questões prontas sem relação com os erros do alun
 
 ### Chamado de Suporte (`/ajuda`)
 
-Solicitação estruturada de ajuda, relato de erro, dúvida de assinatura ou sugestão enviada por um **Estudante** autenticado ou visitante pré-cadastro, persistida em banco (`support_tickets`) com notificação opcional por e-mail (`Reply-To` para retorno direto).
+Solicitação estruturada de ajuda, relato de erro, dúvida de assinatura ou sugestão enviada por um **Estudante** autenticado ou visitante pré-cadastro, persistida em banco (`support_tickets`) com notificação opcional por e-mail (`Reply-To` para retorno direto) e resposta oficial da equipe registrada pelo **Painel Admin** (`/admin`).
 
 _Avoid_: Mensagem perdida sem registro quando SMTP estiver desativado
+
+### Painel Admin (`/admin`) e Pro de Cortesia
+
+Área administrativa restrita aos e-mails listados em `ADMIN_EMAILS` (fail-closed quando vazia) para acompanhar métricas do SaaS, responder **Chamados de Suporte** com disparo automático via SMTP/Brevo e conceder **Pro de Cortesia** temporário (`+7 dias`, `+30 dias`, com expiração automática via `effectivePlanType`) ou vitalício sem afetar assinaturas pagas ativas na Stripe.
+
+_Avoid_: Conceder ou revogar cortesia sobrescrevendo assinante pago ativo na Stripe
+
 

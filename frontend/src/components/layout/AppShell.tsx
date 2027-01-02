@@ -13,6 +13,7 @@ import {
   Play,
   RefreshCw,
   Settings,
+  ShieldCheck,
   Sun,
   Timer,
 } from "lucide-react";
@@ -342,6 +343,19 @@ export function AppShell({ children }: { children?: ReactNode } = {}) {
                   <LifeBuoy className="size-3.5 text-primary" aria-hidden="true" />
                   Ajuda e suporte
                 </Button>
+
+                {user.isAdmin && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 w-full justify-start px-2 text-xs text-emerald-700 dark:text-emerald-400"
+                    onClick={() => navigate("/admin")}
+                  >
+                    <ShieldCheck className="size-3.5" aria-hidden="true" />
+                    Painel Admin
+                  </Button>
+                )}
               </div>
             )}
             <Button
@@ -464,6 +478,21 @@ export function AppShell({ children }: { children?: ReactNode } = {}) {
             >
               <LifeBuoy className="size-4 text-primary" aria-hidden="true" />
             </Button>
+            {user?.isAdmin && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Painel Admin"
+                onClick={() => navigate("/admin")}
+                className="size-8"
+              >
+                <ShieldCheck
+                  className="size-4 text-emerald-600 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
