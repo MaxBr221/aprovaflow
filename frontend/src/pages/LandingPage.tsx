@@ -50,7 +50,7 @@ const HIGHLIGHTS = [
     icon: BarChart3,
     title: "Gráficos e projeção até a prova",
     description:
-      "Acompanhe evolução diária, semanal e mensal, ritmo de cobertura do edital, termômetro de fadiga e simulados com nota líquida.",
+      "Acompanhe evolução diária, semanal e mensal, ritmo de cobertura do edital e simulados com nota líquida.",
   },
   {
     icon: Flame,

@@ -1,11 +1,11 @@
-import { LifeBuoy, MailCheck, Send } from "lucide-react";
+import { ChevronDown, ExternalLink, LifeBuoy, MailCheck, Send } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
 import { PublicPageShell } from "@/components/layout/PublicPageShell";
 import { Button } from "@/components/ui/button";
 import { extractApiErrorMessage } from "@/lib/api";
-import { SUPPORT_CONTACT_EMAIL } from "@/lib/brand";
+import { CHROME_EXTENSION_STORE_URL, SUPPORT_CONTACT_EMAIL } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 import {
   createSupportTicket,
@@ -16,7 +16,17 @@ import {
   type SupportTicketItem,
 } from "@/support/supportApi";
 
-const FAQS: ReadonlyArray<{ question: string; answer: string }> = [
+interface FaqItem {
+  question: string;
+  answer: string;
+  steps?: ReadonlyArray<string>;
+  externalLink?: {
+    label: string;
+    href: string;
+  } | null;
+}
+
+const FAQS: ReadonlyArray<FaqItem> = [
   {
     question: "Como funciona a diferença entre o Plano Free e o Plano Pro?",
     answer:
@@ -25,7 +35,18 @@ const FAQS: ReadonlyArray<{ question: string; answer: string }> = [
   {
     question: "Como usar a extensão do Chrome no Tec Concursos e QConcursos?",
     answer:
-      "Com a extensão instalada, clique no ícone dela durante sua resolução de questões e alterne entre 'Placar (/foco)' (leva questões e acertos direto para o cronômetro) e 'Capturar Erro' (extrai enunciado, resposta e comentário para abrir no Novo flashcard).",
+      "A extensão evita digitação manual enquanto você resolve baterias de questões. Depois de instalar e fixar o ícone do AprovaFlow na barra do Chrome:",
+    steps: [
+      "Modo Placar (/foco): terminou a bateria no Tec ou QConcursos? Clique no ícone da extensão naquela mesma aba, confira Questões resolvidas e Acertos preenchidos automaticamente e clique em \"Enviar para o AprovaFlow\" para jogar direto no seu cronômetro sem perder o tempo.",
+      "Modo Capturar Erro: errou uma questão importante? Clique na extensão e troque a chavinha superior para \"Capturar Erro\". Ela lê enunciado, gabarito e comentário da página e abre /revisoes com o Novo flashcard pré-preenchido para você escolher o tópico e salvar.",
+      "URL do AprovaFlow: no primeiro uso, confira se o campo de URL aponta para este site (o endereço fica salvo para os próximos envios).",
+    ],
+    externalLink: CHROME_EXTENSION_STORE_URL
+      ? {
+          label: "Instalar extensão na Chrome Web Store",
+          href: CHROME_EXTENSION_STORE_URL,
+        }
+      : null,
   },
   {
     question: "Como configuro dias de folga sem zerar minha ofensiva?",
@@ -287,10 +308,34 @@ export function SupportHelpContent() {
                 key={faq.question}
                 className="group rounded-xl border border-border bg-card p-4 text-sm"
               >
-                <summary className="cursor-pointer list-none font-medium text-foreground">
-                  {faq.question}
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-foreground">
+                  <span>{faq.question}</span>
+                  <ChevronDown
+                    className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+                    aria-hidden="true"
+                  />
                 </summary>
-                <p className="mt-2 leading-relaxed text-muted-foreground">{faq.answer}</p>
+                <div className="mt-2.5 space-y-2 leading-relaxed text-muted-foreground">
+                  <p>{faq.answer}</p>
+                  {faq.steps && (
+                    <ol className="list-decimal space-y-1.5 pl-4">
+                      {faq.steps.map((step) => (
+                        <li key={step}>{step}</li>
+                      ))}
+                    </ol>
+                  )}
+                  {faq.externalLink && (
+                    <a
+                      href={faq.externalLink.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-primary underline underline-offset-4"
+                    >
+                      {faq.externalLink.label}
+                      <ExternalLink className="size-3.5" aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
               </details>
             ))}
           </div>

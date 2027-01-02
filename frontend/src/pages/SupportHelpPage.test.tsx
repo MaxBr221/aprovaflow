@@ -163,5 +163,11 @@ describe("Central de Ajuda e Suporte (/ajuda)", () => {
     await waitFor(() => {
       expect(screen.getByText(/erro na captura da extensão/i)).toBeInTheDocument();
     });
+
+    fireEvent.click(
+      screen.getByText(/como usar a extensão do chrome no tec concursos/i),
+    );
+    expect(screen.getByText(/modo placar \(\/foco\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/modo capturar erro/i)).toBeInTheDocument();
   });
 });

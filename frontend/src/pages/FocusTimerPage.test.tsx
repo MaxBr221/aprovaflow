@@ -575,7 +575,7 @@ describe("Tela Foco / Cronômetro (SES-04)", () => {
     expect(backend.sessionPosts).toHaveLength(0);
   }, 15000);
 
-  it("exibe alerta imediato de fadiga quando a sessão finalizada registra queda de desempenho", async () => {
+  it("não exibe alerta de Termômetro de Fadiga após registrar sessão mesmo quando API envia fatigueAlert", async () => {
     let fakeNowMs = Date.parse("2026-12-28T14:00:00.000Z");
     vi.spyOn(Date, "now").mockImplementation(() => fakeNowMs);
 
@@ -649,13 +649,11 @@ describe("Tela Foco / Cronômetro (SES-04)", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: /registrar sessão/i }));
 
-    const fatigueAlert = await screen.findByRole("alert", { name: /alerta de fadiga/i });
-    expect(fatigueAlert).toHaveTextContent(/fadiga alta/i);
-    expect(fatigueAlert).toHaveTextContent(/75 min/i);
-    expect(fatigueAlert).toHaveTextContent(/85,0%/i);
-    expect(fatigueAlert).toHaveTextContent(/60,0%/i);
-    expect(fatigueAlert).toHaveTextContent(/-25,0 p\.p\./i);
-    expect(fatigueAlert).toHaveTextContent(/recomendamos uma pausa de 15 minutos/i);
+    expect(
+      await screen.findByText(/sessão registrada com sucesso!/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert", { name: /alerta de fadiga/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/termômetro de fadiga/i)).not.toBeInTheDocument();
   }, 15000);
 
   it("importa placar da extensão via URL, vincula tópico pela externalQuestionsUrl e preserva ao finalizar o cronômetro", async () => {
@@ -1621,7 +1619,7 @@ describe("Tela Foco / Cronômetro (SES-04)", () => {
     fireEvent.change(focusInput, { target: { value: "65" } });
     fireEvent.change(breakInput, { target: { value: "5" } });
     expect(
-      within(timerSection).getByRole("status", { name: /orientação de pausa e fadiga/i }),
+      within(timerSection).getByRole("status", { name: /orientação de pausa longa/i }),
     ).toHaveTextContent(/65 min/i);
 
     fireEvent.change(focusInput, { target: { value: "30" } });
@@ -1635,16 +1633,16 @@ describe("Tela Foco / Cronômetro (SES-04)", () => {
     fireEvent(document, new Event("visibilitychange"));
     expect(await within(timerSection).findByText(/30 \/ 60 min/i)).toBeInTheDocument();
 
-    // Avança direto para Etapa 2 sem pausa de 15 min -> soma 60 / 60 min contínuos e dispara orientação de fadiga
+    // Avança direto para Etapa 2 sem pausa de 15 min -> soma 60 / 60 min contínuos e recomenda pausa longa
     fireEvent.click(within(timerSection).getByRole("button", { name: /^próximo foco$/i }));
     fakeNowMs += 30 * 60_000;
     fireEvent(document, new Event("visibilitychange"));
 
-    const fatigueWarning = await within(timerSection).findByRole("status", {
-      name: /orientação de pausa e fadiga/i,
+    const breakWarning = await within(timerSection).findByRole("status", {
+      name: /orientação de pausa longa/i,
     });
-    expect(fatigueWarning).toHaveTextContent(/60 min/i);
-    expect(fatigueWarning).toHaveTextContent(/15 min/i);
+    expect(breakWarning).toHaveTextContent(/60 min/i);
+    expect(breakWarning).toHaveTextContent(/15 min/i);
 
     // Se iniciar pausa longa (15 min) e encerrar cedo com 5 min, NÃO exibe alerta de reinício e mantém 60 / 60 min
     fireEvent.click(within(timerSection).getByRole("button", { name: /iniciar pausa longa \(15 min\)/i }));
@@ -1652,7 +1650,7 @@ describe("Tela Foco / Cronômetro (SES-04)", () => {
     fireEvent(document, new Event("visibilitychange"));
     fireEvent.click(within(timerSection).getByRole("button", { name: /encerrar pausa/i }));
     expect(
-      within(timerSection).queryByText(/foco contínuo do termômetro de fadiga reiniciado/i),
+      within(timerSection).queryByText(/bloco contínuo reiniciado/i),
     ).not.toBeInTheDocument();
     expect(within(timerSection).getByText(/60 \/ 60 min/i)).toBeInTheDocument();
 
@@ -1663,7 +1661,7 @@ describe("Tela Foco / Cronômetro (SES-04)", () => {
     fireEvent(document, new Event("visibilitychange"));
 
     expect(
-      await within(timerSection).findByText(/foco contínuo do termômetro de fadiga reiniciado/i),
+      await within(timerSection).findByText(/bloco contínuo reiniciado/i),
     ).toBeInTheDocument();
     expect(within(timerSection).getByText(/0 \/ 60 min/i)).toBeInTheDocument();
     expect(within(timerSection).getByText(/01:00:00/)).toBeInTheDocument();

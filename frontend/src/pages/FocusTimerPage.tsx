@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
-  AlertTriangle,
   CalendarPlus,
   CheckCircle2,
   Download,
@@ -35,12 +34,7 @@ import { StudyTypeSelector } from "@/study/StudyTypeSelector";
 import { ManualSessionModal } from "@/study/ManualSessionModal";
 import { createTopicErrorNote } from "@/study/errorNotesApi";
 import { listStudySessions, recordStudySession } from "@/study/sessionsApi";
-import {
-  FATIGUE_LEVEL_METADATA,
-  formatAccuracyOrDash,
-  formatDropPoints,
-  formatOneDecimalPtBr,
-} from "@/study/fatigue";
+import { formatOneDecimalPtBr } from "@/study/fatigue";
 import {
   IMPORTED_SOURCE_LABELS,
   normalizeQuestionsUrlForMatch,
@@ -640,50 +634,6 @@ export function FocusTimerPage() {
               Ver revisões
             </Link>
           </div>
-
-          {lastRecorded.fatigueAlert && (() => {
-            const alert = lastRecorded.fatigueAlert;
-            const meta = FATIGUE_LEVEL_METADATA[alert.level];
-            return (
-              <div
-                role="alert"
-                aria-label="Alerta de fadiga"
-                className={cn("flex flex-col gap-2 rounded-xl border p-4 text-sm", meta.bannerClass)}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle
-                      className="size-4 shrink-0 text-amber-600"
-                      aria-hidden="true"
-                    />
-                    <span className="font-semibold text-foreground">
-                      Termômetro de Fadiga: {meta.label}
-                    </span>
-                  </div>
-                  <span
-                    className={cn(
-                      "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium",
-                      meta.badgeClass,
-                    )}
-                  >
-                    {alert.continuousMinutes} min contínuos
-                  </span>
-                </div>
-                <p className="text-xs text-foreground">{alert.message}</p>
-                <p className="text-xs text-muted-foreground">
-                  Comparativo: antes de 60 min{" "}
-                  <strong className="text-foreground">
-                    {formatAccuracyOrDash(alert.baselineAccuracyRate)}
-                  </strong>{" "}
-                  → após 60 min{" "}
-                  <strong className="text-foreground">
-                    {formatAccuracyOrDash(alert.currentAccuracyRate)}
-                  </strong>{" "}
-                  ({formatDropPoints(alert.accuracyDropPoints)})
-                </p>
-              </div>
-            );
-          })()}
         </div>
       )}
 

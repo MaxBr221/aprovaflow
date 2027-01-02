@@ -255,7 +255,7 @@ export function PomodoroControlsPanel({
               </strong>
             </span>
             <span>
-              Foco contínuo (fadiga):{" "}
+              Foco contínuo:{" "}
               <strong className="text-foreground">
                 {fatigueGuidance.continuousMinutes} / {FATIGUE_THRESHOLD_MINUTES} min
               </strong>
@@ -288,7 +288,7 @@ export function PomodoroControlsPanel({
               <span>
                 <strong>Pausa concluída!</strong>{" "}
                 {pomodoroState.isLongBreak
-                  ? `Pausa de ${FATIGUE_RESET_BREAK_MINUTES}+ min concluída — foco contínuo do Termômetro de Fadiga reiniciado.`
+                  ? `Pausa de ${FATIGUE_RESET_BREAK_MINUTES}+ min concluída — bloco contínuo reiniciado.`
                   : "Pronto para iniciar a próxima etapa de foco."}
               </span>
             </div>
@@ -297,7 +297,7 @@ export function PomodoroControlsPanel({
           {fatigueGuidance.recommendLongBreak ? (
             <div
               role="status"
-              aria-label="Orientação de pausa e fadiga"
+              aria-label="Orientação de pausa longa"
               className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-left text-xs text-foreground"
             >
               <AlertTriangle
@@ -309,8 +309,7 @@ export function PomodoroControlsPanel({
                   <>
                     Você atingiu <strong>{FATIGUE_THRESHOLD_MINUTES} min</strong>{" "}
                     de foco contínuo sem pausa de {FATIGUE_RESET_BREAK_MINUTES}{" "}
-                    min. Pelo <strong>Termômetro de Fadiga</strong>, faça uma
-                    pausa longa de{" "}
+                    min. Faça uma pausa longa de{" "}
                     <strong>{FATIGUE_RESET_BREAK_MINUTES} min</strong> para
                     reiniciar a contagem contínua.
                   </>
@@ -318,8 +317,7 @@ export function PomodoroControlsPanel({
                   <>
                     Etapa configurada com{" "}
                     <strong>{preferences.focusMinutes} min</strong> (acima de{" "}
-                    {FATIGUE_THRESHOLD_MINUTES} min). Pelo{" "}
-                    <strong>Termômetro de Fadiga</strong>, faça uma pausa longa
+                    {FATIGUE_THRESHOLD_MINUTES} min). Recomendamos uma pausa longa
                     de pelo menos{" "}
                     <strong>{FATIGUE_RESET_BREAK_MINUTES} min</strong> ao
                     concluir.
@@ -330,15 +328,14 @@ export function PomodoroControlsPanel({
           ) : fatigueGuidance.shortBreakKeepsContinuousFocus ? (
             <p className="text-xs text-muted-foreground">
               Pausas abaixo de {FATIGUE_RESET_BREAK_MINUTES} min descansam entre
-              etapas mantendo o foco contínuo do Termômetro de Fadiga; após
-              acumular {FATIGUE_THRESHOLD_MINUTES} min, faça uma pausa de{" "}
+              etapas mantendo a contagem contínua; após acumular{" "}
+              {FATIGUE_THRESHOLD_MINUTES} min, faça uma pausa de{" "}
               {FATIGUE_RESET_BREAK_MINUTES} min.
             </p>
           ) : (
             <p className="text-xs text-muted-foreground">
-              Pausa configurada (≥ {FATIGUE_RESET_BREAK_MINUTES} min) reinicia o
-              foco contínuo de {FATIGUE_THRESHOLD_MINUTES} min do Termômetro de
-              Fadiga.
+              Pausa configurada (≥ {FATIGUE_RESET_BREAK_MINUTES} min) reinicia a
+              contagem contínua de {FATIGUE_THRESHOLD_MINUTES} min.
             </p>
           )}
         </div>
